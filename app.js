@@ -13,7 +13,7 @@ const movesOf = (id, moves = S.moves) => moves.filter(m => m.itemId === id);
 const stock = id => replay(movesOf(id));
 
 function toast(msg, err) {
-  const t = $('#toast'); t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block';
+  const t = $('#toast'), d = $('#sheet'); (d.open ? d : document.body).append(t); t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block';
   clearTimeout(t.timer); t.timer = setTimeout(() => t.style.display = 'none', 3500);
 }
 const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -42,24 +42,102 @@ function check(moves, ids) {
   return true;
 }
 
+const idleLimit = () => S.idle || 30;
+const daysSince = d => Math.round((Date.parse(today()) - Date.parse(d)) / 864e5);
+function idleDays(i, qty) {
+  if (qty <= 0) return 0;
+  const ms = movesOf(i.id), last = t => ms.filter(m => t.includes(m.type)).map(m => m.date).sort();
+  const from = last(['out']).pop() || last(['open', 'in'])[0];
+  const n = from ? daysSince(from) : 0;
+  return n >= idleLimit() ? n : 0;
+}
 function status(i) {
   const r = stock(i.id), soon = addMonths(today(), 3), t = today(), flags = [];
   if (r.qty <= 0) flags.push(['red', 'خلص']);
   else if (i.min != null && r.qty <= i.min) flags.push(['yellow', 'قرب يخلص']);
   for (const b of r.batches) {
     if (!b.exp || b.exp > soon) continue;
-    flags.push(b.exp < t ? ['red', `منتهي: ${b.qty} (${b.exp})`] : ['orange', `صلاحية قربت: ${b.qty} (${b.exp})`]);
+    const d = b.exp.split('-').reverse().map(Number).join('/');
+    flags.push(b.exp < t ? ['red', `منتهي ${d}`] : ['orange', `ينتهي ${d}`]);
   }
-  return {...r, flags, low: r.qty <= 0 || (i.min != null && r.qty <= i.min), expiring: r.batches.some(b => b.exp && b.exp <= soon)};
+  const idle = idleDays(i, r.qty);
+  if (idle) flags.push(['blue', `راكد ${idle} يوم`]);
+  return {...r, flags, idle, low: r.qty <= 0 || (i.min != null && r.qty <= i.min), expiring: r.batches.some(b => b.exp && b.exp <= soon)};
 }
 const cartons = (i, q) => i.per && q >= i.per ? `${Math.floor(q / i.per)} كرتونة${round(q % i.per) ? ` + ${round(q % i.per)}` : ''}` : '';
-function itemCard(i) {
-  const s = status(i), color = ['red', 'orange', 'yellow'].find(c => s.flags.some(f => f[0] === c)) || '';
-  return `<div class="card ${color}"><a class="row" href="#item/${esc(i.id)}" style="text-decoration:none;color:inherit">
-    ${IMG[i.id] ? `<img class="thumb" src="${esc(IMG[i.id])}" alt="">` : '<div class="thumb"></div>'}
-    <div class="grow"><b>${esc(i.name)}</b><br><span class="qty">${s.qty}</span> ${esc(i.unit)} <span class="muted">${esc(cartons(i, s.qty))}</span><br>
-    ${s.flags.map(f => `<span class="badge ${f[0]}">${esc(f[1])}</span>`).join('')}</div></a>
-    <div class="row" style="margin-top:8px"><a class="btn small grow" href="#op/in/${esc(i.id)}">استلام</a><a class="btn alt small grow" href="#op/out/${esc(i.id)}">صرف</a></div></div>`;
+function itemCard(i, n = 0) {
+  const s = status(i), color = ['red', 'orange', 'yellow', 'blue'].find(c => s.flags.some(f => f[0] === c)) || 'green';
+  return `<div class="item ${color}" style="--n:${Math.min(n, 12)}"><a href="#item/${esc(i.id)}">
+    ${IMG[i.id] ? `<img class="thumb" src="${esc(IMG[i.id])}" alt="">` : `<span class="thumb">${esc([...i.name][0])}</span>`}
+    <div class="info"><b class="name">${esc(i.name)}</b>${s.flags.length ? `<div>${s.flags.map(f => `<span class="badge ${f[0]}">${esc(f[1])}</span>`).join('')}</div>` : ''}</div>
+    <div class="amount"><b>${s.qty}</b><small>${esc(i.unit)}</small></div></a>
+    <div class="acts"><button data-q="out" data-id="${esc(i.id)}" aria-label="صرف">−</button><button class="plus" data-q="in" data-id="${esc(i.id)}" aria-label="استلام">+</button></div></div>`;
+}
+const MODES = [['list', 'قائمة'], ['compact', 'مضغوط'], ['grid', 'شبكة']];
+const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch {} return null; };
+const mode = () => MODES.some(m => m[0] === pref('mode')) ? pref('mode') : 'list';
+const listHTML = (items, empty) => items.length ? `<div class="list ${mode()}">${items.map(itemCard).join('')}</div>` : `<p class="muted empty">${empty}</p>`;
+const modeBar = () => `<div class="seg">${MODES.map(([k, t]) => `<button data-mode="${k}" class="${k === mode() ? 'on' : ''}">${t}</button>`).join('')}</div>`;
+
+// تحقق وحفظ حركات جديدة (من الصفحة أو النافذة السريعة)
+async function addMoves(type, lines, meta) {
+  const {date, dept, person, note} = meta, needDept = type === 'out' || type === 'retIn';
+  if (!date || date > today()) return toast('راجع التاريخ', true);
+  if (needDept && (!dept || !person)) return toast('اختار القسم واكتب الاسم', true);
+  const add = [], pers = []; let seq = S.seq;
+  for (const l of lines) {
+    const i = l.item;
+    if (!i) return toast('اختار الصنف من القائمة', true);
+    let q = num(l.qty);
+    if (!(q > 0)) return toast(`اكتب الكمية: ${i.name}`, true);
+    if (l.mode === 'c') {
+      const per = num(l.per);
+      if (!(per > 0)) return toast(`الكرتونة فيها كام؟ ${i.name}`, true);
+      q = round(q * per); if (!i.per) pers.push([i, per]);
+    }
+    add.push({id: uid() + add.length, seq: seq++, itemId: i.id, type, qty: q, date, exp: l.exp || '', dept: needDept ? dept : '', person: needDept ? person : '', note: note || ''});
+  }
+  const next = [...S.moves, ...add];
+  if (!check(next, new Set(add.map(m => m.itemId)))) return;
+  S.moves = next; S.seq = seq; pers.forEach(([i, p]) => i.per = p);
+  if (needDept && !S.people.includes(person)) S.people.push(person);
+  await save(); toast('اتسجل ✅'); return true;
+}
+
+function quick(type, id) {
+  const i = item(id), out = type === 'out', d = $('#sheet');
+  document.body.append($('#toast'));
+  d.innerHTML = `<form method="dialog" novalidate><div class="grab"></div>
+    <h2>${TYPES[type]} · ${esc(i.name)}</h2><p class="muted">الرصيد: ${stock(id).qty} ${esc(i.unit)}</p>
+    <div class="row"><input id="sq" class="grow" inputmode="decimal" placeholder="الكمية" aria-label="الكمية">
+    <select id="sm" aria-label="طريقة العد" style="width:40%"><option value="u">${esc(i.unit)}</option><option value="c">كرتونة</option></select></div>
+    <input id="sper" inputmode="decimal" placeholder="العدد في الكرتونة" aria-label="العدد في الكرتونة" value="${i.per ?? ''}" hidden>
+    ${out ? `<div class="chips">${DEPTS.map(x => `<label><input type="radio" name="dept" value="${x}"><span>${x}</span></label>`).join('')}</div>
+    <input id="sp" list="spl" placeholder="اسم المستلم" aria-label="اسم المستلم" autocomplete="off"><datalist id="spl">${S.people.map(p => `<option value="${esc(p)}">`).join('')}</datalist>`
+    : '<label>تاريخ الانتهاء</label><input type="date" id="se">'}
+    <label>التاريخ</label><input type="date" id="sd" value="${today()}" max="${today()}">
+    <div class="row"><button type="button" class="grow" id="sok">حفظ</button><button class="alt">إلغاء</button></div></form>`;
+  $('#sm').onchange = e => $('#sper').hidden = e.target.value !== 'c';
+  const submit = async () => {
+    $('#sok').disabled = true;
+    const ok = await addMoves(type, [{item: i, qty: $('#sq').value, mode: $('#sm').value, per: $('#sper').value, exp: $('#se')?.value}],
+      {date: $('#sd').value, dept: $('input[name=dept]:checked', d)?.value, person: $('#sp')?.value.trim()});
+    if (ok) { d.close(); render(true); } else $('#sok').disabled = false;
+  };
+  $('#sok').onclick = submit;
+  $('form', d).onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); submit(); } };
+  d.showModal();
+}
+document.addEventListener('click', e => {
+  const q = e.target.closest('[data-q]'), m = e.target.closest('[data-mode]');
+  if (q) quick(q.dataset.q, q.dataset.id);
+  if (m) { pref('mode', m.dataset.mode); render(true); }
+  if (e.target.id === 'sheet') e.target.close();
+  if (e.target.closest('#theme')) { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; pref('theme', t); setTheme(t); }
+});
+function setTheme(t) {
+  document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark';
+  $('meta[name=theme-color]').content = t === 'light' ? '#eef4f1' : '#10151f';
 }
 
 const views = {};
@@ -67,21 +145,21 @@ views.home = () => {
   const st = S.items.map(i => [i, status(i)]);
   const alerts = st.filter(([, s]) => s.flags.length);
   const stale = S.items.length && (!S.backup || (Date.now() - new Date(S.backup)) > 7 * 864e5);
-  return ['مخزني', `${stale ? '<div class="card orange">⚠️ بقالك فترة من غير نسخة احتياطية <a class="btn small wide" href="#backup">خد نسخة دلوقتي</a></div>' : ''}
-  <div class="stats"><a class="stat" href="#items"><b>${S.items.length}</b>صنف</a>
-  <a class="stat" href="#items/low"><b>${st.filter(x => x[1].low).length}</b>نواقص</a>
-  <a class="stat" href="#items/exp"><b>${st.filter(x => x[1].expiring).length}</b>صلاحية (٣ شهور)</a>
-  <a class="stat" href="#order"><b>📝</b>قائمة الطلبيات</a></div>
-  <a class="btn wide" href="#edit">➕ إضافة صنف جديد</a>
-  <h2>التنبيهات</h2>${alerts.map(x => itemCard(x[0])).join('') || '<p class="muted">مفيش تنبيهات</p>'}`];
+  const count = f => st.filter(x => f(x[1])).length;
+  return ['مخزني', `${stale ? '<a class="card notice" href="#backup">⚠️ خد نسخة احتياطية</a>' : ''}
+  <div class="stats"><a class="stat yellow" href="#items/low"><b>${count(s => s.low)}</b>نواقص</a>
+  <a class="stat orange" href="#items/exp"><b>${count(s => s.expiring)}</b>صلاحية</a>
+  <a class="stat blue" href="#items/idle"><b>${count(s => s.idle)}</b>راكد</a></div>
+  <div class="row"><a class="btn grow" href="#edit">+ صنف</a><a class="btn alt grow" href="#order">الطلبيات</a></div>
+  <h2>التنبيهات (${alerts.length})</h2>${modeBar()}${listHTML(alerts.map(x => x[0]), 'كله تمام 👌')}`];
 };
 views.items = filter => {
-  const list = S.items.filter(i => filter === 'low' ? status(i).low : filter === 'exp' ? status(i).expiring : true)
+  const list = S.items.filter(i => filter === 'low' ? status(i).low : filter === 'exp' ? status(i).expiring : filter === 'idle' ? status(i).idle : true)
     .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
   const norm = s => s.toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
-  return [filter === 'low' ? 'النواقص' : filter === 'exp' ? 'الصلاحية' : 'الأصناف',
-    `<input id="q" type="search" placeholder="🔍 دور على صنف"><a class="btn wide" href="#edit" style="margin-bottom:12px">➕ إضافة صنف</a><div id="list">${list.map(itemCard).join('') || '<p class="muted">مفيش أصناف</p>'}</div>`,
-    () => $('#q').oninput = e => $('#list').innerHTML = list.filter(i => norm(i.name).includes(norm(e.target.value.trim()))).map(itemCard).join('') || '<p class="muted">مفيش نتيجة</p>'];
+  return [{low: 'النواقص', exp: 'الصلاحية', idle: 'الراكد'}[filter] || 'الأصناف',
+    `<input id="q" type="search" placeholder="🔍 بحث" aria-label="بحث">${modeBar()}<div id="list">${listHTML(list, 'مفيش أصناف')}</div><a class="btn wide" href="#edit">+ صنف</a>`,
+    () => $('#q').oninput = e => $('#list').innerHTML = listHTML(list.filter(i => norm(i.name).includes(norm(e.target.value.trim()))), 'مفيش نتيجة')];
 };
 function shrink(file) {
   return new Promise((ok, no) => {
@@ -98,13 +176,13 @@ views.edit = id => {
   const i = item(id) || {name: '', unit: 'قطعة', per: null, min: null};
   let img;
   return [id ? 'تعديل صنف' : 'صنف جديد', `<form id="f">
-  <label>اسم المنتج</label><input name="name" required value="${esc(i.name)}">
-  <label>وحدة العد (اللي الرصيد بيتحسب بيها)</label><select name="unit">${opts([...new Set([...UNITS, i.unit])], i.unit)}</select>
-  <label>بييجي في كرتونة؟ الكرتونة فيها كام (اختياري)</label><input name="per" inputmode="decimal" value="${i.per ?? ''}">
-  <label>الحد الأدنى للتنبيه، بوحدة العد (اختياري)</label><input name="min" inputmode="decimal" value="${i.min ?? ''}">
-  ${id ? '' : `<label>الرصيد الحالي</label><div class="row"><input name="qty" inputmode="decimal" class="grow"><select name="mode" style="width:40%"><option value="u">بالعدد</option><option value="c">بالكرتونة</option></select></div>
-  <label>تاريخ صلاحية الرصيد ده (اختياري)</label><input type="date" name="exp">`}
-  <label>صورة المنتج (اختياري)</label><input type="file" accept="image/*" id="pic">
+  <label>الاسم</label><input name="name" required value="${esc(i.name)}">
+  <label>الوحدة</label><select name="unit">${opts([...new Set([...UNITS, i.unit])], i.unit)}</select>
+  <label>العدد في الكرتونة</label><input name="per" inputmode="decimal" value="${i.per ?? ''}">
+  <label>الحد الأدنى</label><input name="min" inputmode="decimal" value="${i.min ?? ''}">
+  ${id ? '' : `<label>الرصيد</label><div class="row"><input name="qty" inputmode="decimal" class="grow"><select name="mode" style="width:40%"><option value="u">بالعدد</option><option value="c">بالكرتونة</option></select></div>
+  <label>تاريخ الانتهاء</label><input type="date" name="exp">`}
+  <label>صورة</label><input type="file" accept="image/*" id="pic">
   <img id="prev" class="thumb" src="${esc(IMG[id] || '')}" ${IMG[id] ? '' : 'hidden'} alt="">
   ${IMG[id] ? '<button type="button" class="alt small" id="nopic">شيل الصورة</button>' : ''}
   <button class="wide">حفظ</button></form>`, () => {
@@ -143,7 +221,7 @@ views.item = id => {
   <p class="muted">الحد الأدنى: ${i.min ?? 'مش محدد'} ${i.per ? `| الكرتونة: ${i.per}` : ''}</p>
   <div class="row" style="flex-wrap:wrap;margin-top:10px"><a class="btn alt small" href="#op/retIn/${esc(id)}">مرتجع من قسم</a><a class="btn alt small" href="#op/retOut/${esc(id)}">مرتجع للمورد</a><a class="btn alt small" href="#op/waste/${esc(id)}">تالف</a><a class="btn alt small" href="#edit/${esc(id)}">✏️ تعديل</a></div>
   <h2>الدفعات</h2>${s.batches.map(b => `<div class="card">${b.qty} ${esc(i.unit)} — ${b.exp ? 'صلاحية ' + esc(b.exp) : 'من غير تاريخ صلاحية'}</div>`).join('') || '<p class="muted">مفيش رصيد</p>'}
-  <h2>الحركات (دوس على حركة لتعديلها)</h2>${sortMoves(movesOf(id)).reverse().map(moveCard).join('')}
+  <h2>الحركات</h2>${sortMoves(movesOf(id)).reverse().map(moveCard).join('')}
   <button class="danger wide" id="del">مسح الصنف</button>`, () => $('#del').onclick = async () => {
     if (!confirm(`هتمسح "${i.name}" وكل حركاته نهائي. متأكد؟`)) return;
     S.items = S.items.filter(x => x.id !== id); S.moves = S.moves.filter(m => m.itemId !== id); S.counts = S.counts.filter(c => c.itemId !== id);
@@ -154,18 +232,18 @@ views.item = id => {
 views.op = (type = 'out', preset) => {
   if (!S.items.length) return [TYPES[type], '<p class="muted">ضيف أصناف الأول</p><a class="btn wide" href="#edit">➕ إضافة صنف</a>'];
   const dept = type === 'out' || type === 'retIn', sorted = [...S.items].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-  const row = sel => `<div class="card line"><label>الصنف (اكتب للبحث)</label><input class="it" list="names" value="${esc(item(sel)?.name || '')}" autocomplete="off">
+  const row = sel => `<div class="card line"><label>الصنف</label><input class="it" list="names" value="${esc(item(sel)?.name || '')}" autocomplete="off">
     <div class="muted info"></div><label>الكمية</label><div class="row"><input class="q grow" inputmode="decimal"><select class="mode" style="width:40%"><option value="u">بالعدد</option><option value="c">بالكرتونة</option></select></div>
-    <div class="perbox" hidden><label>الكرتونة فيها كام</label><input class="per" inputmode="decimal"></div>
-    ${type === 'in' ? '<label>تاريخ الصلاحية (اختياري)</label><input type="date" class="exp">' : ''}
-    ${type === 'retOut' || type === 'waste' ? '<label>من أنهي دفعة</label><select class="exp"></select>' : ''}
+    <div class="perbox" hidden><label>العدد في الكرتونة</label><input class="per" inputmode="decimal"></div>
+    ${type === 'in' ? '<label>تاريخ الانتهاء</label><input type="date" class="exp">' : ''}
+    ${type === 'retOut' || type === 'waste' ? '<label>الدفعة</label><select class="exp"></select>' : ''}
     <button type="button" class="alt small rm" style="margin-top:8px">شيل السطر</button></div>`;
   return [TYPES[type], `<div class="row" style="flex-wrap:wrap">${['in', 'out', 'retIn', 'retOut', 'waste'].map(t => `<a class="btn small ${t === type ? '' : 'alt'}" href="#op/${t}">${TYPES[t]}</a>`).join('')}</div>
   <datalist id="names">${sorted.map(i => `<option value="${esc(i.name)}">`).join('')}</datalist>
   <label>${type === 'in' ? 'تاريخ الاستلام' : 'التاريخ'}</label><input type="date" id="date" value="${today()}" max="${today()}">
   ${dept ? `<label>القسم</label><select id="dept"><option value="">اختار القسم</option>${opts(DEPTS)}</select>
-  <label>اسم الشخص</label><input id="person" list="people" autocomplete="off"><datalist id="people">${S.people.map(p => `<option value="${esc(p)}">`).join('')}</datalist>` : ''}
-  <label>ملاحظة ${type === 'waste' || type === 'retOut' ? '(السبب)' : '(اختياري)'}</label><input id="note">
+  <label>المستلم</label><input id="person" list="people" autocomplete="off"><datalist id="people">${S.people.map(p => `<option value="${esc(p)}">`).join('')}</datalist>` : ''}
+  <label>${type === 'waste' || type === 'retOut' ? 'السبب' : 'ملاحظة'}</label><input id="note">
   <div id="lines" style="margin-top:12px">${row(preset)}</div>
   <button type="button" class="alt wide" id="more">➕ صنف كمان</button><button type="button" class="wide" id="ok">حفظ ${TYPES[type]}</button>`, () => {
     const wire = el => {
@@ -183,27 +261,10 @@ views.op = (type = 'out', preset) => {
     wire($('.line'));
     $('#more').onclick = () => { $('#lines').insertAdjacentHTML('beforeend', row()); wire($('#lines').lastElementChild); };
     $('#ok').onclick = async () => {
-      const date = $('#date').value, d = $('#dept')?.value, person = $('#person')?.value.trim(), note = $('#note').value.trim();
-      if (!date || date > today()) return toast('راجع التاريخ', true);
-      if (dept && (!d || !person)) return toast('اختار القسم واكتب اسم الشخص', true);
-      const add = []; let seq = S.seq;
-      for (const el of $$('.line')) {
-        const i = S.items.find(x => x.name === $('.it', el).value.trim());
-        if (!i) return toast('اختار الصنف من القائمة في كل سطر', true);
-        let q = num($('.q', el).value);
-        if (!(q > 0)) return toast(`اكتب كمية صحيحة: ${i.name}`, true);
-        if ($('.mode', el).value === 'c') {
-          const per = num($('.per', el).value);
-          if (!(per > 0)) return toast(`الكرتونة فيها كام؟ ${i.name}`, true);
-          q = round(q * per); if (!i.per) i.per = per;
-        }
-        add.push({id: uid() + add.length, seq: seq++, itemId: i.id, type, qty: q, date, exp: $('.exp', el)?.value || '', dept: d || '', person: person || '', note});
-      }
-      const next = [...S.moves, ...add];
-      if (!check(next, new Set(add.map(m => m.itemId)))) return;
-      S.moves = next; S.seq = seq;
-      if (person && !S.people.includes(person)) S.people.push(person);
-      $('#ok').disabled = true; await save(); toast('اتسجل ✅'); location.hash = 'items';
+      $('#ok').disabled = true;
+      const lines = $$('.line').map(el => ({item: S.items.find(x => x.name === $('.it', el).value.trim()), qty: $('.q', el).value, mode: $('.mode', el).value, per: $('.per', el).value, exp: $('.exp', el)?.value}));
+      if (await addMoves(type, lines, {date: $('#date').value, dept: $('#dept')?.value, person: $('#person')?.value.trim(), note: $('#note').value.trim()})) location.hash = 'items';
+      else $('#ok').disabled = false;
     };
   }];
 };
@@ -213,7 +274,7 @@ views.move = id => {
   return ['تعديل حركة', `<div class="card"><b>${TYPES[m.type]}</b> — ${esc(i.name)}</div>
   <label>الكمية (${esc(i.unit)})</label><input id="q" inputmode="decimal" value="${Math.abs(m.qty)}">
   <label>التاريخ</label><input type="date" id="date" value="${esc(m.date)}" max="${today()}">
-  <label>الصلاحية</label><input type="date" id="exp" value="${esc(m.exp || '')}">
+  <label>تاريخ الانتهاء</label><input type="date" id="exp" value="${esc(m.exp || '')}">
   ${dept ? `<label>القسم</label><select id="dept">${opts(DEPTS, m.dept)}</select><label>الشخص</label><input id="person" value="${esc(m.person)}">` : ''}
   <label>ملاحظة</label><input id="note" value="${esc(m.note || '')}">
   <button class="wide" id="ok">حفظ التعديل</button><button class="danger wide" id="del">إلغاء الحركة</button>`, () => {
@@ -234,14 +295,19 @@ views.move = id => {
 };
 views.moves = () => ['سجل الحركات', sortMoves(S.moves).sort((a, b) => b.date.localeCompare(a.date) || b.seq - a.seq).slice(0, 200).map(moveCard).join('') || '<p class="muted">مفيش حركات</p>'];
 views.log = () => ['سجل التعديلات', [...S.log].reverse().map(l => `<div class="card">${esc(l.text)}<div class="muted">${esc(l.at)}</div></div>`).join('') || '<p class="muted">مفيش تعديلات</p>'];
-views.more = () => ['المزيد', [['count', '🧮 الجرد الفعلي'], ['export', '📊 تصدير إكسل'], ['depts', '🏷️ استهلاك الأقسام'], ['order', '📝 قائمة الطلبيات'], ['moves', '🧾 سجل الحركات'], ['log', '🕘 سجل التعديلات'], ['backup', '💾 النسخة الاحتياطية']].map(([h, t]) => `<a class="btn alt wide" href="#${h}">${t}</a>`).join('')];
+views.more = () => ['المزيد', [['count', '🧮 الجرد الفعلي'], ['export', '📊 تصدير إكسل'], ['depts', '🏷️ استهلاك الأقسام'], ['order', '📝 قائمة الطلبيات'], ['moves', '🧾 سجل الحركات'], ['log', '🕘 سجل التعديلات'], ['backup', '💾 النسخة الاحتياطية']].map(([h, t]) => `<a class="btn alt wide" href="#${h}">${t}</a>`).join('') + `<label>تنبيه الراكد بعد (يوم)</label><input id="idle" inputmode="numeric" value="${idleLimit()}">`,
+  () => $('#idle').onchange = async e => {
+    const n = Math.round(num(e.target.value));
+    if (!(n > 0)) return toast('اكتب عدد أيام صحيح', true);
+    S.idle = n; await save(); toast('اتحفظ');
+  }];
 views.order = () => {
   const low = S.items.map(i => [i, status(i)]).filter(x => x[1].low);
   const text = `طلبية المخزن ${today()}\n` + low.map(([i, s]) => `- ${i.name}: المتبقي ${s.qty} ${i.unit}`).join('\n');
   return ['قائمة الطلبيات', low.length ? `<textarea id="t" rows="12">${esc(text)}</textarea><button class="wide" id="wa">إرسال واتساب</button>` : '<p class="muted">مفيش نواقص</p>',
     () => $('#wa') && ($('#wa').onclick = () => window.open('https://wa.me/?text=' + encodeURIComponent($('#t').value), '_blank'))];
 };
-views.count = () => ['الجرد الفعلي', `<p class="muted">اكتب العدد الموجود فعلاً للأصناف اللي جردتها بس، وسيب الباقي فاضي.</p>
+views.count = () => ['الجرد الفعلي', `
   ${S.items.map(i => `<div class="card"><b>${esc(i.name)}</b><div class="muted">رصيد البرنامج: ${stock(i.id).qty} ${esc(i.unit)}</div><input class="c" data-id="${esc(i.id)}" inputmode="decimal" placeholder="العدد الفعلي"></div>`).join('')}
   <button class="wide" id="ok">اعتماد الجرد وتسوية الأرصدة</button>`, () => $('#ok').onclick = async () => {
     const rows = [];
@@ -282,7 +348,7 @@ function buildBook(from, to) {
     ws['!autofilter'] = {ref: ws['!ref']};
     XLSX.utils.book_append_sheet(wb, ws, name);
   };
-  sheet('الأرصدة الحالية', ['المنتج', 'الوحدة', 'الرصيد', 'يعادل كراتين', 'الحد الأدنى', 'أقرب صلاحية', 'الحالة'], items.map(i => {
+  sheet('الأرصدة الحالية', ['المنتج', 'الوحدة', 'الرصيد', 'يعادل كراتين', 'الحد الأدنى', 'أقرب انتهاء', 'الحالة'], items.map(i => {
     const s = status(i);
     return [i.name, i.unit, s.qty, cartons(i, s.qty), i.min ?? '', s.batches.find(b => b.exp)?.exp || '', s.flags.map(f => f[1]).join('، ')];
   }));
@@ -290,7 +356,7 @@ function buildBook(from, to) {
     const p = period(movesOf(i.id), from, to);
     return [i.name, i.unit, p.first, p.in, p.out, p.retIn, p.retOut, p.waste, p.adj, p.last];
   }));
-  sheet('الحركات', ['التاريخ', 'النوع', 'المنتج', 'الكمية', 'الوحدة', 'القسم', 'الشخص', 'الصلاحية', 'ملاحظة'],
+  sheet('الحركات', ['التاريخ', 'النوع', 'المنتج', 'الكمية', 'الوحدة', 'القسم', 'الشخص', 'تاريخ الانتهاء', 'ملاحظة'],
     sortMoves(S.moves).filter(m => m.date >= from && m.date <= to).sort((a, b) => a.date.localeCompare(b.date) || a.seq - b.seq)
       .map(m => [m.date, TYPES[m.type], item(m.itemId).name, m.qty, item(m.itemId).unit, m.dept || '', m.person || '', m.exp || '', m.note || '']));
   sheet('استهلاك الأقسام', ['القسم', 'المنتج', 'الوحدة', 'صرف', 'مرتجع', 'الصافي'], deptRows(from, to).map(x => [x.dept, x.i.name, x.i.unit, x.out, x.ret, round(x.out - x.ret)]));
@@ -298,23 +364,24 @@ function buildBook(from, to) {
   const soon = addMonths(today(), 3);
   sheet('الصلاحية', ['المنتج', 'الكمية', 'الوحدة', 'الصلاحية', 'الحالة'], items.flatMap(i => stock(i.id).batches.filter(b => b.exp && b.exp <= soon).map(b => [i.name, b.qty, i.unit, b.exp, b.exp < today() ? 'منتهي' : 'قرب'])));
   sheet('النواقص', ['المنتج', 'المتبقي', 'الوحدة', 'الحد الأدنى'], items.filter(i => status(i).low).map(i => [i.name, stock(i.id).qty, i.unit, i.min ?? '']));
+  sheet('الراكد', ['المنتج', 'الرصيد', 'الوحدة', 'أيام بدون صرف'], items.map(i => [i, status(i)]).filter(x => x[1].idle).map(([i, s]) => [i.name, s.qty, i.unit, s.idle]));
   wb.Workbook = {Views: [{RTL: true}]};
   return wb;
 }
-views.export = () => ['تصدير إكسل', `<p class="muted">الفترة الافتراضية من أول الشهر لحد النهارده. الملف هينزل في التنزيلات.</p>${range()}<button class="wide" id="ok">⬇️ تنزيل شيت الإكسل</button>`, () => $('#ok').onclick = () => {
+views.export = () => ['تصدير إكسل', `${range()}<button class="wide" id="ok">⬇️ تنزيل شيت الإكسل</button>`, () => $('#ok').onclick = () => {
   const a = $('#from').value, b = $('#to').value;
   if (!a || !b || a > b) return toast('راجع التواريخ', true);
   XLSX.writeFile(buildBook(a, b), `makhzan_${a}_${b}.xlsx`);
 }];
 function validBackup(d) {
   const str = v => typeof v === 'string', ids = new Set(d?.state?.items?.map(i => i.id));
-  return d?.app === 'makhzan' && Number.isFinite(d.state?.seq) && ['items', 'moves', 'people', 'counts', 'log'].every(k => Array.isArray(d.state[k]))
+  return d?.app === 'makhzan' && Number.isFinite(d.state?.seq) && (d.state.idle === undefined || Number.isFinite(d.state.idle)) && ['items', 'moves', 'people', 'counts', 'log'].every(k => Array.isArray(d.state[k]))
     && d.state.items.every(i => str(i.id) && str(i.name) && str(i.unit) && (i.per === null || Number.isFinite(i.per)) && (i.min === null || Number.isFinite(i.min)))
     && d.state.moves.every(m => ids.has(m.itemId) && TYPES[m.type] && Number.isFinite(m.qty) && str(m.date) && Number.isFinite(m.seq))
     && d.state.counts.every(c => ids.has(c.itemId) && [c.system, c.actual, c.diff].every(Number.isFinite));
 }
 views.backup = () => ['النسخة الاحتياطية', `<p class="muted">آخر نسخة: ${S.backup ? esc(S.backup.slice(0, 10)) : 'مفيش'}</p>
-  <button class="wide" id="down">⬇️ تنزيل نسخة احتياطية</button><p class="muted" style="margin-top:8px">بعد التنزيل ارفعها على Drive أو ابعتها لنفسك.</p>
+  <button class="wide" id="down">⬇️ تنزيل نسخة احتياطية</button>
   <h2>استرجاع نسخة</h2><input type="file" id="up" accept=".json,application/json">`, () => {
   $('#down').onclick = async () => {
     S.backup = new Date().toISOString(); await save();
@@ -333,13 +400,17 @@ views.backup = () => ['النسخة الاحتياطية', `<p class="muted">آ�
     } catch { toast('الملف ده مش نسخة احتياطية سليمة', true); }
   };
 }];
-function render() {
+function render(keep) {
+  keep = keep === true;
+  const y = scrollY;
   const [name, ...args] = (location.hash.slice(1) || 'home').split('/');
   const [title, html, after] = (views[name] || views.home)(...args);
-  $('#title').textContent = title; $('#view').innerHTML = html; after?.(); scrollTo(0, 0);
+  $('#title').textContent = title; const v = $('#view'); v.innerHTML = html; after?.(); scrollTo(0, keep ? y : 0);
+  v.classList.remove('enter'); if (!keep) { void v.offsetWidth; v.classList.add('enter'); }
   $$('nav a').forEach(a => a.classList.toggle('on', a.hash === '#' + [name, ...args.slice(0, name === 'op' ? 1 : 0)].join('/') || (name === 'home' && a.hash === '#home')));
 }
 (async () => {
+  setTheme(pref('theme'));
   try {
     db = await openDB();
     S = await req(db.transaction('kv').objectStore('kv').get('state')) || S;
@@ -348,6 +419,6 @@ function render() {
     keys.forEach((k, n) => IMG[k] = vals[n]);
   } catch { $('#view').textContent = 'مش قادر أفتح قاعدة البيانات. افتح البرنامج في Chrome من غير وضع التصفح الخفي.'; return; }
   navigator.storage?.persist?.();
-  addEventListener('hashchange', render); render();
+  addEventListener('hashchange', () => { $('#sheet').close(); render(); }); render();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 })();
