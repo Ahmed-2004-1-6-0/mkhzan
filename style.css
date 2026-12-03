@@ -1,0 +1,25 @@
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,"Noto Sans Arabic",sans-serif;background:#f3f5f4;color:#17211e;padding:60px 0 76px;font-size:16px}
+header{position:fixed;top:0;inset-inline:0;background:#0f5c4d;color:#fff;padding:14px 16px;z-index:5}
+h1{font-size:19px}h2{font-size:16px;margin:16px 0 8px}
+main{padding:12px;max-width:640px;margin:auto}
+nav{position:fixed;bottom:0;inset-inline:0;display:flex;background:#fff;border-top:1px solid #d9dfdc;z-index:5}
+nav a{flex:1;text-align:center;padding:8px 0;text-decoration:none;color:#566;font-size:20px}
+nav a span{display:block;font-size:12px}nav a.on{color:#0f5c4d;font-weight:700;background:#e6f2ee}
+.card{background:#fff;border-radius:12px;padding:12px;margin-bottom:10px;border:1px solid #e1e6e3;border-inline-start:5px solid #cfd8d4}
+.card.red{border-inline-start-color:#c62828}.card.yellow{border-inline-start-color:#e8b400}.card.orange{border-inline-start-color:#ef6c00}
+.row{display:flex;gap:8px;align-items:center}.row>.grow{flex:1;min-width:0}
+.thumb{width:52px;height:52px;border-radius:8px;object-fit:cover;background:#e6ece9}
+.muted{color:#677;font-size:13px}.qty{font-size:18px;font-weight:700}
+.badge{display:inline-block;font-size:12px;border-radius:20px;padding:2px 8px;margin-top:4px;margin-inline-end:4px}
+.badge.red{background:#fdeaea;color:#a11}.badge.yellow{background:#fff6cc;color:#6b5300}.badge.orange{background:#ffeedd;color:#9a4300}
+label{display:block;font-size:13px;color:#455;margin:10px 0 4px}
+input,select,textarea{width:100%;padding:11px;border:1px solid #c8d1cd;border-radius:9px;font:inherit;background:#fff;color:inherit}
+button,.btn{font:inherit;border:0;border-radius:9px;padding:11px 14px;background:#0f5c4d;color:#fff;cursor:pointer;text-decoration:none;display:inline-block;text-align:center}
+.btn.alt,button.alt{background:#e3ebe8;color:#17211e}button.danger{background:#c62828}
+.small{padding:8px 12px;font-size:14px}.wide{display:block;width:100%;margin-top:12px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:#fff;border-radius:12px;padding:14px;text-align:center;text-decoration:none;color:inherit;border:1px solid #e1e6e3}
+.stat b{display:block;font-size:26px}
+#toast{position:fixed;bottom:88px;inset-inline:16px;background:#17211e;color:#fff;padding:12px;border-radius:10px;text-align:center;display:none;z-index:9}
+#toast.err{background:#a11}
