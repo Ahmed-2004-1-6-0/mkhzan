@@ -1,0 +1,52 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Restore signing key
+        env:
+          KEY: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::error::Secret KEYSTORE_B64 is missing"; exit 1; fi
+          mkdir -p ~/.android
+          printf '%s' "$KEY" | tr -d ' \r\n' | base64 -d > ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android > /dev/null
+      - name: Create Android project
+        run: |
+          mkdir -p app/www
+          cp index.html style.css core.js app.js xlsx.full.min.js manifest.json icon-192.png icon-512.png app/www/
+          cd app
+          npm init -y > /dev/null
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/app@7 @capacitor/filesystem@7 @capacitor/share@7
+          cat > capacitor.config.json <<'JSON'
+          {"appId": "com.makhzan.inventory", "appName": "مخزني", "webDir": "www", "android": {"adjustMarginsForEdgeToEdge": "auto"}}
+          JSON
+          npx cap add android
+          res=android/app/src/main/res
+          rm -rf $res/mipmap-anydpi-v26
+          for d in $res/mipmap-*; do cp www/icon-512.png $d/ic_launcher.png; cp www/icon-512.png $d/ic_launcher_round.png; rm -f $d/ic_launcher_foreground.png; done
+          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/" android/app/build.gradle
+      - name: Build
+        run: |
+          cd app/android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/makhzan.apk"
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}" makhzan.apk --title "Makhzan v${{ github.run_number }}" --latest
