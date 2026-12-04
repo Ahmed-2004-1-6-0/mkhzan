@@ -1,9 +1,9 @@
 // منطق المخزن: كل الأرصدة والدفعات بتتحسب من سجل الحركات
-const TYPES = {open:'رصيد أول', in:'استلام', out:'صرف', retIn:'مرتجع من قسم', retOut:'مرتجع للمورد', waste:'تالف', adj:'تسوية جرد'};
+const TYPES = {open:'رصيد أول', in:'استلام', out:'صرف', retIn:'مرتجع من قسم', retOut:'مرتجع للمورد', waste:'تالف', adj:'تسوية جرد', redate:'تعديل تاريخ'};
 const round = n => Math.round(n * 1000) / 1000;
 const sortMoves = a => [...a].sort((x, y) =>
   (x.type === 'open' ? 0 : 1) - (y.type === 'open' ? 0 : 1) || x.date.localeCompare(y.date) || x.seq - y.seq);
-const delta = m => ['out', 'retOut', 'waste'].includes(m.type) ? -m.qty : m.qty;
+const delta = m => m.type === 'redate' ? 0 : ['out', 'retOut', 'waste'].includes(m.type) ? -m.qty : m.qty;
 
 function replay(moves) {
   let batches = [], used = [], qty = 0;
@@ -12,6 +12,12 @@ function replay(moves) {
     if (b) b.qty = round(b.qty + q); else batches.push({exp, qty: q});
   };
   for (const m of sortMoves(moves)) {
+    if (m.type === 'redate') {
+      // نقل كمية من دفعة بتاريخ لدفعة بتاريخ تاني من غير تغيير الرصيد
+      const b = batches.find(b => b.exp === m.fromExp), t = Math.min(b?.qty || 0, m.qty);
+      if (t) { b.qty = round(b.qty - t); add(m.exp || '', t); batches = batches.filter(b => b.qty > 0); }
+      continue;
+    }
     const d = delta(m);
     qty = round(qty + d);
     if (qty < 0) return {error: m, qty, batches: []};
@@ -49,7 +55,7 @@ function period(moves, from, to) {
     if (m.date > to) continue;
     if (m.date < from) r.first += delta(m);
     else if (m.type === 'open') r.first += m.qty;
-    else r[m.type] += m.qty;
+    else if (m.type !== 'redate') r[m.type] += m.qty;
   }
   for (const k in r) r[k] = round(r[k]);
   r.last = round(r.first + r.in - r.out + r.retIn - r.retOut - r.waste + r.adj);
@@ -57,6 +63,10 @@ function period(moves, from, to) {
 }
 
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function addDays(s, n) {
+  const [y, m, d] = s.split('-').map(Number);
+  return iso(new Date(y, m - 1, d + n));
+}
 function addMonths(s, n) {
   const [y, m, d] = s.split('-').map(Number);
   const last = new Date(y, m - 1 + n + 1, 0).getDate();
@@ -67,4 +77,4 @@ function num(s) {
   s = String(s).trim().replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[٫,]/g, '.');
   return /^(\d+(\.\d*)?|\.\d+)$/.test(s) ? round(Number(s)) : NaN;
 }
-if (typeof module !== 'undefined') module.exports = {replay, period, addMonths, num};
+if (typeof module !== 'undefined') module.exports = {replay, period, addMonths, addDays, num};

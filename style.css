@@ -31,8 +31,8 @@ button:disabled{opacity:.5}
 .stats{display:flex;gap:8px;margin-bottom:10px}
 .stat{flex:1;background:var(--card);border-radius:14px;padding:8px;text-align:center;text-decoration:none;color:var(--mut);font-size:12px;transition:transform .15s}
 .stat b{display:block;font-size:24px;color:var(--c)}
-.seg{display:flex;background:var(--card);border-radius:12px;padding:3px;margin:8px 0}
-.seg button{flex:1;padding:7px;font-size:13px;background:none;color:var(--mut);border-radius:10px}.seg button.on{background:var(--soft);color:var(--fg)}
+.seg{display:flex;flex:none;background:var(--card);border-radius:12px;padding:3px}
+.seg button{width:34px;height:36px;padding:0;font-size:18px;background:none;color:var(--mut);border-radius:10px}.seg button.on{background:var(--soft);color:var(--fg)}
 .list{display:flex;flex-direction:column;gap:6px}
 .item{display:flex;align-items:center;gap:8px;background:var(--card);border-radius:14px;padding:7px 10px;animation:enter .35s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--n)*25ms);transition:transform .15s}
 .item>a{flex:1;min-width:0;display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none}
@@ -59,3 +59,8 @@ dialog[open]{animation:up .3s cubic-bezier(.2,.8,.2,1)}dialog::backdrop{backgrou
 #toast.err{background:#c62828;color:#fff}
 dialog #toast{top:8px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.head{display:flex;justify-content:space-between;align-items:center;margin:12px 0 8px}.head h2{margin:0}
+.tools{margin-bottom:10px}.drow{margin:6px 0}.drow input{min-width:0}
+.photo{display:block;width:100%;max-height:220px;object-fit:contain;border-radius:14px;margin-top:8px}
+label.filebtn{display:block;margin:10px 0 0;color:var(--fg)}
+.card.row{display:flex}
