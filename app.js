@@ -1,3 +1,4 @@
+const VERSION = 5;
 const DEPTS = ['صالة', 'مطبخ', 'بار'];
 const UNITS = ['قطعة', 'كيلو', 'جركن', 'كرتونة', 'بكرة', 'لتر', 'علبة', 'كيس'];
 let db, S = {items: [], moves: [], people: [], counts: [], log: [], seq: 1, backup: ''}, IMG = {};
@@ -150,13 +151,14 @@ function setTheme(t) {
 // داخل تطبيق الأندرويد الملفات بتتحفظ وتتشارك بدل التنزيل
 const native = !!window.Capacitor?.isNativePlatform?.();
 async function shareFile(name, data, text) {
-  const {Filesystem, Share} = window.Capacitor.Plugins;
   try {
+    const {Filesystem, Share} = window.Capacitor.Plugins;
+    toast('بجهز الملف...');
     const {uri} = await Filesystem.writeFile({path: name, data, directory: 'CACHE', ...(text ? {encoding: 'utf8'} : {})});
     await Share.share({title: name, files: [uri]});
     return true;
   } catch (e) {
-    if (!/cancel/i.test(e?.message)) toast('الملف ماتبعتش، جرب تاني', true);
+    toast(/cancel/i.test(e?.message) ? 'المشاركة اتلغت' : `الملف ماتبعتش: ${e?.message || e}`, true);
     return false;
   }
 }
@@ -449,7 +451,8 @@ function validBackup(d) {
 }
 views.backup = () => ['النسخة الاحتياطية', `<p class="muted">آخر نسخة: ${S.backup ? esc(S.backup.slice(0, 10)) : 'مفيش'}</p>
   <button class="wide" id="down">⬇️ تنزيل نسخة احتياطية</button>
-  <h2>استرجاع نسخة</h2><input type="file" id="up" accept=".json,application/json">`, () => {
+  <h2>استرجاع نسخة</h2><input type="file" id="up" accept=".json,application/json">
+  <p class="muted empty">إصدار ${VERSION} · ${native ? 'تطبيق' : 'متصفح'}</p>`, () => {
   $('#down').onclick = async () => {
     const previous = S.backup, name = `makhzan_backup_${today()}.json`;
     S.backup = new Date().toISOString();
