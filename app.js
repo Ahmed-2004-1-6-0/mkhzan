@@ -1,4 +1,4 @@
-const VERSION = 5;
+const VERSION = 6;
 const DEPTS = ['صالة', 'مطبخ', 'بار'];
 const UNITS = ['قطعة', 'كيلو', 'جركن', 'كرتونة', 'بكرة', 'لتر', 'علبة', 'كيس'];
 let db, S = {items: [], moves: [], people: [], counts: [], log: [], seq: 1, backup: ''}, IMG = {};
@@ -15,7 +15,7 @@ const stock = id => replay(movesOf(id));
 
 function toast(msg, err) {
   const t = $('#toast'), d = $('#sheet'); (d.open ? d : document.body).append(t); t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block';
-  clearTimeout(t.timer); t.timer = setTimeout(() => t.style.display = 'none', 3500);
+  clearTimeout(t.timer); t.timer = setTimeout(() => t.style.display = 'none', err ? 3000 : 1600);
 }
 const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
 function openDB() {
@@ -118,11 +118,12 @@ function quick(type, id) {
     <select id="sm" aria-label="طريقة العد" style="width:40%"><option value="u">${esc(i.unit)}</option><option value="c">كرتونة</option></select></div>
     <input id="sper" inputmode="decimal" placeholder="العدد في الكرتونة" aria-label="العدد في الكرتونة" value="${i.per ?? ''}" hidden>
     ${out ? `<div class="chips">${DEPTS.map(x => `<label><input type="radio" name="dept" value="${x}"><span>${x}</span></label>`).join('')}</div>
-    <input id="sp" list="spl" placeholder="اسم المستلم" aria-label="اسم المستلم" autocomplete="off"><datalist id="spl">${S.people.map(p => `<option value="${esc(p)}">`).join('')}</datalist>`
+    <input id="sp" placeholder="اسم المستلم" aria-label="اسم المستلم" autocomplete="off">`
     : '<label>تاريخ الانتهاء</label><input type="date" id="se"><div id="extra"></div><button type="button" class="alt small" id="sadd">+ تاريخ تاني</button>'}
     <label>التاريخ</label><input type="date" id="sd" value="${today()}" max="${today()}">
     <div class="row"><button type="button" class="grow" id="sok">حفظ</button><button class="alt">إلغاء</button></div></form>`;
   if ($('#sadd')) $('#sadd').onclick = () => $('#extra').insertAdjacentHTML('beforeend', dateRow());
+  if ($('#sp')) suggest($('#sp'), () => S.people);
   $('#sm').onchange = e => $('#sper').hidden = e.target.value !== 'c';
   const submit = async () => {
     $('#sok').disabled = true;
@@ -161,6 +162,24 @@ async function shareFile(name, data, text) {
     toast(/cancel/i.test(e?.message) ? 'المشاركة اتلغت' : `الملف ماتبعتش: ${e?.message || e}`, true);
     return false;
   }
+}
+
+const normAr = s => String(s).toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+// قائمة اقتراحات تحت الخانة (بديل datalist اللي بتبوظ في التطبيق)
+function suggest(inp, getList) {
+  const box = document.createElement('div'); box.className = 'sugg'; box.hidden = true;
+  inp.insertAdjacentElement('afterend', box);
+  const show = () => {
+    const q = normAr(inp.value.trim()), m = getList().filter(n => normAr(n).includes(q) && n !== inp.value.trim()).slice(0, 8);
+    box.innerHTML = m.map(n => `<button type="button">${esc(n)}</button>`).join(''); box.hidden = !m.length;
+  };
+  inp.addEventListener('input', show); inp.addEventListener('focus', show);
+  inp.addEventListener('blur', () => setTimeout(() => box.hidden = true, 200));
+  box.addEventListener('pointerdown', e => e.preventDefault());
+  box.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    inp.value = b.textContent; box.hidden = true; inp.dispatchEvent(new Event('input', {bubbles: true})); box.hidden = true;
+  });
 }
 
 const views = {};
@@ -292,17 +311,16 @@ function redate(id, b) {
 views.op = (type = 'out', preset) => {
   if (!S.items.length) return [TYPES[type], '<p class="muted">ضيف أصناف الأول</p><a class="btn wide" href="#edit">➕ إضافة صنف</a>'];
   const dept = type === 'out' || type === 'retIn', sorted = [...S.items].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-  const row = sel => `<div class="card line"><label>الصنف</label><input class="it" list="names" value="${esc(item(sel)?.name || '')}" autocomplete="off">
+  const row = sel => `<div class="card line"><label>الصنف</label><input class="it" value="${esc(item(sel)?.name || '')}" autocomplete="off">
     <div class="muted info"></div><label>الكمية</label><div class="row"><input class="q grow" inputmode="decimal"><select class="mode" style="width:40%"><option value="u">بالعدد</option><option value="c">بالكرتونة</option></select></div>
     <div class="perbox" hidden><label>العدد في الكرتونة</label><input class="per" inputmode="decimal"></div>
     ${type === 'in' ? '<label>تاريخ الانتهاء</label><input type="date" class="exp">' : ''}
     ${type === 'retOut' || type === 'waste' ? '<label>الدفعة</label><select class="exp"></select>' : ''}
     <button type="button" class="alt small rm" style="margin-top:8px">شيل السطر</button></div>`;
   return [TYPES[type], `<div class="row" style="flex-wrap:wrap">${['in', 'out', 'retIn', 'retOut', 'waste'].map(t => `<a class="btn small ${t === type ? '' : 'alt'}" href="#op/${t}">${TYPES[t]}</a>`).join('')}</div>
-  <datalist id="names">${sorted.map(i => `<option value="${esc(i.name)}">`).join('')}</datalist>
   <label>${type === 'in' ? 'تاريخ الاستلام' : 'التاريخ'}</label><input type="date" id="date" value="${today()}" max="${today()}">
   ${dept ? `<label>القسم</label><select id="dept"><option value="">اختار القسم</option>${opts(DEPTS)}</select>
-  <label>المستلم</label><input id="person" list="people" autocomplete="off"><datalist id="people">${S.people.map(p => `<option value="${esc(p)}">`).join('')}</datalist>` : ''}
+  <label>المستلم</label><input id="person" autocomplete="off">` : ''}
   <label>${type === 'waste' || type === 'retOut' ? 'السبب' : 'ملاحظة'}</label><input id="note">
   <div id="lines" style="margin-top:12px">${row(preset)}</div>
   <button type="button" class="alt wide" id="more">➕ صنف كمان</button><button type="button" class="wide" id="ok">حفظ ${TYPES[type]}</button>`, () => {
@@ -314,10 +332,11 @@ views.op = (type = 'out', preset) => {
         const sel = $('select.exp', el);
         if (sel) sel.innerHTML = '<option value="">الأقرب انتهاءً</option>' + (r?.batches || []).filter(b => b.exp).map(b => `<option value="${esc(b.exp)}">${esc(b.exp)} (${b.qty})</option>`).join('');
       };
-      $('.it', el).oninput = pick; pick();
+      suggest($('.it', el), () => S.items.map(i => i.name)); $('.it', el).oninput = pick; pick();
       $('.mode', el).onchange = e => $('.perbox', el).hidden = e.target.value !== 'c';
       $('.rm', el).onclick = () => $$('.line').length > 1 && el.remove();
     };
+    if ($('#person')) suggest($('#person'), () => S.people);
     wire($('.line'));
     $('#more').onclick = () => { $('#lines').insertAdjacentHTML('beforeend', row()); wire($('#lines').lastElementChild); };
     $('#ok').onclick = async () => {

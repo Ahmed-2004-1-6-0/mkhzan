@@ -55,12 +55,13 @@ dialog[open]{animation:up .3s cubic-bezier(.2,.8,.2,1)}dialog::backdrop{backgrou
 .chips{display:flex;gap:8px}.chips label{flex:1;position:relative;margin:0}.chips input{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
 .chips span{display:block;text-align:center;padding:11px;border-radius:13px;background:var(--soft);color:var(--fg);font-weight:600;transition:background .2s,transform .15s}
 .chips input:checked+span{background:var(--acc);color:var(--onacc);transform:scale(1.03)}
-#toast{position:fixed;top:64px;inset-inline:16px;background:var(--fg);color:var(--bg);padding:12px;border-radius:13px;text-align:center;display:none;z-index:9;animation:enter .25s}
+#toast{position:fixed;bottom:96px;inset-inline:16px;pointer-events:none;background:var(--fg);color:var(--bg);padding:12px;border-radius:13px;text-align:center;display:none;z-index:9;animation:enter .25s}
 #toast.err{background:#c62828;color:#fff}
-dialog #toast{top:8px}
+dialog #toast{bottom:16px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .head{display:flex;justify-content:space-between;align-items:center;margin:12px 0 8px}.head h2{margin:0}
 .tools{margin-bottom:10px}.drow{margin:6px 0}.drow input{min-width:0}
 .photo{display:block;width:100%;max-height:220px;object-fit:contain;border-radius:14px;margin-top:8px}
 label.filebtn{display:block;margin:10px 0 0;color:var(--fg)}
 .card.row{display:flex}
+.sugg{background:var(--card);border:1px solid var(--line);border-radius:13px;margin-top:4px;max-height:220px;overflow:auto}.sugg button{display:block;width:100%;text-align:right;background:none;color:var(--fg);border-radius:0;border-bottom:1px solid var(--line);font-weight:500}.sugg button:last-child{border:0}
