@@ -1,7 +1,7 @@
-const VERSION = 6;
+const VERSION = 7;
 const DEPTS = ['صالة', 'مطبخ', 'بار'];
 const UNITS = ['قطعة', 'كيلو', 'جركن', 'كرتونة', 'بكرة', 'لتر', 'علبة', 'كيس'];
-let db, S = {items: [], moves: [], people: [], counts: [], log: [], seq: 1, backup: ''}, IMG = {};
+let db, S = {items: [], moves: [], people: [], counts: [], log: [], vouchers: [], seq: 1, backup: ''}, IMG = {};
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -11,7 +11,8 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const opts = (list, sel) => list.map(v => `<option ${v === sel ? 'selected' : ''}>${esc(v)}</option>`).join('');
 const item = id => S.items.find(i => i.id === id);
 const movesOf = (id, moves = S.moves) => moves.filter(m => m.itemId === id);
-const stock = id => replay(movesOf(id));
+const memo = new Map();
+const stock = id => { let r = memo.get(id); if (!r) memo.set(id, r = replay(movesOf(id))); return r; };
 
 function toast(msg, err) {
   const t = $('#toast'), d = $('#sheet'); (d.open ? d : document.body).append(t); t.textContent = msg; t.className = err ? 'err' : ''; t.style.display = 'block';
@@ -26,6 +27,9 @@ function openDB() {
 // يحفظ البيانات والصور في عملية واحدة
 function save(images = {}) {
   return new Promise((ok, no) => {
+    memo.clear();
+    const used = new Set(S.moves.map(m => m.vid));
+    S.vouchers = (S.vouchers || []).filter(v => used.has(v.id));
     const t = db.transaction(['kv', 'img'], 'readwrite');
     t.objectStore('kv').put(S, 'state');
     for (const [k, v] of Object.entries(images)) {
@@ -86,7 +90,7 @@ const modeBar = () => `<div class="seg">${MODES.map(([k, t]) => `<button type="b
 
 // تحقق وحفظ حركات جديدة (من الصفحة أو النافذة السريعة)
 async function addMoves(type, lines, meta) {
-  const {date, dept, person, note} = meta, needDept = type === 'out' || type === 'retIn';
+  const {date, dept, person, note, vid, voucher} = meta, needDept = type === 'out' || type === 'retIn';
   if (!date || date > today()) return toast('راجع التاريخ', true);
   if (needDept && (!dept || !person)) return toast('اختار القسم واكتب الاسم', true);
   const add = [], pers = []; let seq = S.seq;
@@ -100,46 +104,19 @@ async function addMoves(type, lines, meta) {
       if (!(per > 0)) return toast(`الكرتونة فيها كام؟ ${i.name}`, true);
       q = round(q * per); if (!i.per) pers.push([i, per]);
     }
-    add.push({id: uid() + add.length, seq: seq++, itemId: i.id, type, qty: q, date, exp: l.exp || '', dept: needDept ? dept : '', person: needDept ? person : '', note: note || ''});
+    add.push({id: uid() + add.length, seq: seq++, itemId: i.id, type, qty: q, date, exp: l.exp || '', dept: needDept ? dept : '', person: needDept ? person : '', note: note || '', ...(vid ? {vid} : {})});
   }
   const next = [...S.moves, ...add];
   if (!check(next, new Set(add.map(m => m.itemId)))) return;
   S.moves = next; S.seq = seq; pers.forEach(([i, p]) => i.per = p);
+  if (voucher) S.vouchers.push(voucher);
   if (needDept && !S.people.includes(person)) S.people.push(person);
   await save(); toast('اتسجل ✅'); return true;
 }
 
-function quick(type, id) {
-  const i = item(id), out = type === 'out', d = $('#sheet');
-  document.body.append($('#toast'));
-  d.innerHTML = `<form method="dialog" novalidate><div class="grab"></div>
-    <h2>${TYPES[type]} · ${esc(i.name)}</h2><p class="muted">الرصيد: ${stock(id).qty} ${esc(i.unit)}</p>
-    <div class="row"><input id="sq" class="grow" inputmode="decimal" placeholder="الكمية" aria-label="الكمية">
-    <select id="sm" aria-label="طريقة العد" style="width:40%"><option value="u">${esc(i.unit)}</option><option value="c">كرتونة</option></select></div>
-    <input id="sper" inputmode="decimal" placeholder="العدد في الكرتونة" aria-label="العدد في الكرتونة" value="${i.per ?? ''}" hidden>
-    ${out ? `<div class="chips">${DEPTS.map(x => `<label><input type="radio" name="dept" value="${x}"><span>${x}</span></label>`).join('')}</div>
-    <input id="sp" placeholder="اسم المستلم" aria-label="اسم المستلم" autocomplete="off">`
-    : '<label>تاريخ الانتهاء</label><input type="date" id="se"><div id="extra"></div><button type="button" class="alt small" id="sadd">+ تاريخ تاني</button>'}
-    <label>التاريخ</label><input type="date" id="sd" value="${today()}" max="${today()}">
-    <div class="row"><button type="button" class="grow" id="sok">حفظ</button><button class="alt">إلغاء</button></div></form>`;
-  if ($('#sadd')) $('#sadd').onclick = () => $('#extra').insertAdjacentHTML('beforeend', dateRow());
-  if ($('#sp')) suggest($('#sp'), () => S.people);
-  $('#sm').onchange = e => $('#sper').hidden = e.target.value !== 'c';
-  const submit = async () => {
-    $('#sok').disabled = true;
-    const base = {item: i, mode: $('#sm').value, per: $('#sper').value};
-    const more = $$('.drow', d).map(r => ({...base, qty: $('.dq', r).value, exp: $('.de', r).value})).filter(l => l.qty.trim() || l.exp);
-    const ok = await addMoves(type, [{...base, qty: $('#sq').value, exp: $('#se')?.value}, ...more],
-      {date: $('#sd').value, dept: $('input[name=dept]:checked', d)?.value, person: $('#sp')?.value.trim()});
-    if (ok) { d.close(); render(true); } else $('#sok').disabled = false;
-  };
-  $('#sok').onclick = submit;
-  $('form', d).onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); submit(); } };
-  d.showModal();
-}
 document.addEventListener('click', e => {
   const q = e.target.closest('[data-q]'), m = e.target.closest('[data-mode]');
-  if (q) quick(q.dataset.q, q.dataset.id);
+  if (q) location.hash = `op/${q.dataset.q}/${q.dataset.id}`;
   if (m) { pref('mode', m.dataset.mode); render(true); }
   if (e.target.id === 'sheet') e.target.close();
   if (e.target.closest('#theme')) { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; pref('theme', t); setTheme(t); }
@@ -164,24 +141,6 @@ async function shareFile(name, data, text) {
   }
 }
 
-const normAr = s => String(s).toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
-// قائمة اقتراحات تحت الخانة (بديل datalist اللي بتبوظ في التطبيق)
-function suggest(inp, getList) {
-  const box = document.createElement('div'); box.className = 'sugg'; box.hidden = true;
-  inp.insertAdjacentElement('afterend', box);
-  const show = () => {
-    const q = normAr(inp.value.trim()), m = getList().filter(n => normAr(n).includes(q) && n !== inp.value.trim()).slice(0, 8);
-    box.innerHTML = m.map(n => `<button type="button">${esc(n)}</button>`).join(''); box.hidden = !m.length;
-  };
-  inp.addEventListener('input', show); inp.addEventListener('focus', show);
-  inp.addEventListener('blur', () => setTimeout(() => box.hidden = true, 200));
-  box.addEventListener('pointerdown', e => e.preventDefault());
-  box.addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b) return;
-    inp.value = b.textContent; box.hidden = true; inp.dispatchEvent(new Event('input', {bubbles: true})); box.hidden = true;
-  });
-}
-
 const views = {};
 views.home = () => {
   const st = S.items.map(i => [i, status(i)]);
@@ -195,27 +154,64 @@ views.home = () => {
   <div class="row"><a class="btn grow" href="#edit">+ صنف</a><a class="btn alt grow" href="#order">الطلبيات</a><a class="btn alt" href="#settings" aria-label="مدد التنبيهات">⚙️</a></div>
   <div class="head"><h2>التنبيهات (${alerts.length})</h2>${modeBar()}</div>${listHTML(alerts.map(x => x[0]), 'كله تمام 👌')}`];
 };
+const SORTS = [['name', 'أبجدي'], ['low', 'الأقل كمية'], ['high', 'الأكثر كمية'], ['exp', 'الأقرب انتهاءً']];
+const sortKey = () => SORTS.some(x => x[0] === pref('sort')) ? pref('sort') : 'name';
+// الأقل كمية: اللي وصل للحد الأدنى الأول (بنسبة الرصيد للحد)، وبعدهم الباقي بالعدد
+function sortItems(list, how) {
+  const byName = (a, b) => a.name.localeCompare(b.name, 'ar');
+  if (how === 'name') return list.sort(byName);
+  const st = new Map(list.map(i => [i.id, status(i)]));
+  const near = i => st.get(i.id).batches.find(b => b.exp)?.exp || '9999';
+  const lowRank = i => { const q = st.get(i.id).qty; return i.min > 0 && q <= i.min ? [0, q / i.min] : [1, q]; };
+  return list.sort((a, b) => {
+    if (how === 'high') return st.get(b.id).qty - st.get(a.id).qty || byName(a, b);
+    if (how === 'exp') return near(a).localeCompare(near(b)) || byName(a, b);
+    const x = lowRank(a), y = lowRank(b);
+    return x[0] - y[0] || x[1] - y[1] || byName(a, b);
+  });
+}
 views.items = filter => {
-  const list = S.items.filter(i => filter === 'low' ? status(i).low : filter === 'exp' ? status(i).expiring : filter === 'idle' ? status(i).idle : true)
-    .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const all = S.items.filter(i => filter === 'low' ? status(i).low : filter === 'exp' ? status(i).expiring : filter === 'idle' ? status(i).idle : true);
   const norm = s => s.toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  const draw = () => {
+    const q = norm($('#q').value.trim());
+    $('#list').innerHTML = listHTML(sortItems(all.filter(i => norm(i.name).includes(q)), sortKey()), q ? 'مفيش نتيجة' : 'مفيش أصناف');
+  };
   return [{low: 'النواقص', exp: 'الصلاحية', idle: 'الراكد'}[filter] || 'الأصناف',
-    `<div class="row tools"><input id="q" class="grow" type="search" placeholder="🔍 بحث" aria-label="بحث">${modeBar()}</div><div id="list">${listHTML(list, 'مفيش أصناف')}</div><a class="btn wide" href="#edit">+ صنف</a>`,
-    () => $('#q').oninput = e => $('#list').innerHTML = listHTML(list.filter(i => norm(i.name).includes(norm(e.target.value.trim()))), 'مفيش نتيجة')];
+    `<div class="row tools"><input id="q" class="grow" type="search" placeholder="🔍 بحث" aria-label="بحث">${modeBar()}</div>
+    <div class="row tools"><label for="sort" style="margin:0">ترتيب</label><select id="sort" class="grow" aria-label="ترتيب القائمة">${SORTS.map(([k, t]) => `<option value="${k}" ${k === sortKey() ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+    <div id="list"></div><a class="btn wide" href="#edit">+ صنف</a>`,
+    () => { $('#q').oninput = draw; $('#sort').onchange = e => { pref('sort', e.target.value); draw(); }; draw(); }];
 };
 const dateRow = () => `<div class="row drow"><input class="dq grow" inputmode="decimal" placeholder="الكمية" aria-label="الكمية"><input type="date" class="de grow" aria-label="تاريخ الانتهاء"></div>`;
 const readDates = el => $$('.drow', el).map(r => ({q: $('.dq', r).value.trim() ? num($('.dq', r).value) : 0, exp: $('.de', r).value}));
-function shrink(file) {
+function shrink(src) {
   return new Promise((ok, no) => {
-    const im = new Image(), url = URL.createObjectURL(file);
+    const blob = typeof src !== 'string', url = blob ? URL.createObjectURL(src) : src, im = new Image();
     im.onload = () => {
       const k = Math.min(1, 480 / Math.max(im.width, im.height)), c = document.createElement('canvas');
       c.width = im.width * k; c.height = im.height * k; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', .7));
+      if (blob) URL.revokeObjectURL(url);
+      ok(c.toDataURL('image/jpeg', .7));
     };
     im.onerror = no; im.src = url;
   });
 }
+// صورة من الكاميرا أو المعرض: في التطبيق بإضافة الكاميرا، وفي المتصفح بخانة ملف (capture بيفتح الكاميرا)
+async function takePhoto(from) {
+  const cam = window.Capacitor?.Plugins?.Camera;
+  if (native && cam) {
+    const p = await cam.getPhoto({quality: 80, width: 900, correctOrientation: true, resultType: 'dataUrl', source: from === 'camera' ? 'CAMERA' : 'PHOTOS'});
+    return shrink(p.dataUrl);
+  }
+  return new Promise((ok, no) => {
+    const f = document.createElement('input'); f.type = 'file'; f.accept = 'image/*'; if (from === 'camera') f.setAttribute('capture', 'environment');
+    f.onchange = () => f.files[0] ? shrink(f.files[0]).then(ok, no) : no(new Error('cancel'));
+    f.oncancel = () => no(new Error('cancel')); f.click();
+  });
+}
+const photoBtns = () => `<div class="row"><button type="button" class="alt grow" data-photo="camera">📷 كاميرا</button><button type="button" class="alt grow" data-photo="gallery">🖼️ معرض</button></div>`;
+const photoErr = e => !/cancel/i.test(e?.message || '') && toast('الصورة ماتحفظتش', true);
 views.edit = id => {
   const i = item(id) || {name: '', unit: 'قطعة', per: null, min: null};
   let img;
@@ -228,13 +224,13 @@ views.edit = id => {
   <div id="dates">${dateRow()}</div><button type="button" class="alt small" id="adddate">+ تاريخ تاني</button>`}
   <div class="row"><div class="grow"><label>تنبيه الانتهاء قبل (يوم)</label><input name="soon" inputmode="numeric" placeholder="${S.soon || 90}" value="${i.soon || ''}"></div>
   <div class="grow"><label>راكد بعد (يوم)</label><input name="idle" inputmode="numeric" placeholder="${S.idle || 30}" value="${i.idle || ''}"></div></div>
-  <label>صورة</label><input type="file" accept="image/*" id="pic">
+  <label>صورة</label>${photoBtns()}
   <img id="prev" class="thumb" src="${esc(IMG[id] || '')}" ${IMG[id] ? '' : 'hidden'} alt="">
   ${IMG[id] ? '<button type="button" class="alt small" id="nopic">شيل الصورة</button>' : ''}
   <button class="wide">حفظ</button></form>`, () => {
-    $('#pic').onchange = async e => {
-      try { img = await shrink(e.target.files[0]); $('#prev').src = img; $('#prev').hidden = false; } catch { toast('الصورة دي مش مدعومة', true); }
-    };
+    $$('[data-photo]').forEach(b => b.onclick = async () => {
+      try { img = await takePhoto(b.dataset.photo); $('#prev').src = img; $('#prev').hidden = false; } catch (e) { photoErr(e); }
+    });
     if ($('#adddate')) $('#adddate').onclick = () => $('#dates').insertAdjacentHTML('beforeend', dateRow());
     if ($('#nopic')) $('#nopic').onclick = () => { img = null; $('#prev').hidden = true; };
     $('#f').onsubmit = async e => {
@@ -263,14 +259,15 @@ views.edit = id => {
     };
   }];
 };
+const vNo = vid => S.vouchers.find(v => v.id === vid)?.no;
 const moveCard = m => `<a class="card" href="#move/${esc(m.id)}" style="display:block;text-decoration:none;color:inherit">
   <b>${TYPES[m.type]}: ${m.type === 'adj' && m.qty > 0 ? '+' : ''}${m.qty} ${esc(item(m.itemId).unit)}</b> — ${esc(item(m.itemId).name)}
-  <div class="muted">${esc(m.date)} ${esc([m.dept, m.person].filter(Boolean).join(' - '))} ${m.type === 'redate' ? `من ${esc(dmy(m.fromExp))} إلى ${esc(dmy(m.exp))}` : m.exp ? '| انتهاء ' + esc(dmy(m.exp)) : ''} ${esc(m.note || '')}</div></a>`;
+  <div class="muted">${m.vid && vNo(m.vid) ? `إذن ${esc(vNo(m.vid))} · ` : ''}${esc(m.date)} ${esc([m.dept, m.person].filter(Boolean).join(' - '))} ${m.type === 'redate' ? `من ${esc(dmy(m.fromExp))} إلى ${esc(dmy(m.exp))}` : m.exp ? '| انتهاء ' + esc(dmy(m.exp)) : ''} ${esc(m.note || '')}</div></a>`;
 views.item = id => {
   const i = item(id); if (!i) return views.items();
   const s = status(i);
   return [i.name, `${itemCard(i)}${IMG[id] ? `<img class="photo" src="${esc(IMG[id])}" alt="">` : ''}
-  <label class="btn alt wide filebtn">📷 ${IMG[id] ? 'تغيير الصورة' : 'إضافة صورة'}<input type="file" accept="image/*" id="addpic" hidden></label>
+  <div style="margin-top:10px">${photoBtns()}</div>
   ${IMG[id] ? '<button class="alt small wide" id="delpic">مسح الصورة</button>' : ''}
   <p class="muted">الحد الأدنى: ${i.min ?? 'مش محدد'} ${i.per ? `| الكرتونة: ${i.per}` : ''}</p>
   <div class="row" style="flex-wrap:wrap;margin-top:10px"><a class="btn alt small" href="#op/retIn/${esc(id)}">مرتجع من قسم</a><a class="btn alt small" href="#op/retOut/${esc(id)}">مرتجع للمورد</a><a class="btn alt small" href="#op/waste/${esc(id)}">تالف</a><a class="btn alt small" href="#edit/${esc(id)}">✏️ تعديل</a></div>
@@ -278,9 +275,9 @@ views.item = id => {
   <button class="alt wide" data-q="in" data-id="${esc(id)}">+ كمية بتاريخ جديد</button>
   <h2>الحركات</h2>${sortMoves(movesOf(id)).reverse().map(moveCard).join('')}
   <button class="danger wide" id="del">مسح الصنف</button>`, () => {
-    $('#addpic').onchange = async e => {
-      try { const img = await shrink(e.target.files[0]); await save({[id]: img}); toast('الصورة اتحفظت'); render(true); } catch { toast('الصورة ماتحفظتش', true); }
-    };
+    $$('[data-photo]').forEach(b => b.onclick = async () => {
+      try { const img = await takePhoto(b.dataset.photo); await save({[id]: img}); toast('الصورة اتحفظت'); render(true); } catch (e) { photoErr(e); }
+    });
     if ($('#delpic')) $('#delpic').onclick = async () => { if (confirm('تمسح الصورة؟')) { await save({[id]: null}); render(true); } };
     $$('[data-batch]').forEach(btn => btn.onclick = () => redate(id, s.batches[btn.dataset.batch]));
     $('#del').onclick = async () => {
@@ -308,45 +305,6 @@ function redate(id, b) {
   };
   d.showModal();
 }
-views.op = (type = 'out', preset) => {
-  if (!S.items.length) return [TYPES[type], '<p class="muted">ضيف أصناف الأول</p><a class="btn wide" href="#edit">➕ إضافة صنف</a>'];
-  const dept = type === 'out' || type === 'retIn', sorted = [...S.items].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-  const row = sel => `<div class="card line"><label>الصنف</label><input class="it" value="${esc(item(sel)?.name || '')}" autocomplete="off">
-    <div class="muted info"></div><label>الكمية</label><div class="row"><input class="q grow" inputmode="decimal"><select class="mode" style="width:40%"><option value="u">بالعدد</option><option value="c">بالكرتونة</option></select></div>
-    <div class="perbox" hidden><label>العدد في الكرتونة</label><input class="per" inputmode="decimal"></div>
-    ${type === 'in' ? '<label>تاريخ الانتهاء</label><input type="date" class="exp">' : ''}
-    ${type === 'retOut' || type === 'waste' ? '<label>الدفعة</label><select class="exp"></select>' : ''}
-    <button type="button" class="alt small rm" style="margin-top:8px">شيل السطر</button></div>`;
-  return [TYPES[type], `<div class="row" style="flex-wrap:wrap">${['in', 'out', 'retIn', 'retOut', 'waste'].map(t => `<a class="btn small ${t === type ? '' : 'alt'}" href="#op/${t}">${TYPES[t]}</a>`).join('')}</div>
-  <label>${type === 'in' ? 'تاريخ الاستلام' : 'التاريخ'}</label><input type="date" id="date" value="${today()}" max="${today()}">
-  ${dept ? `<label>القسم</label><select id="dept"><option value="">اختار القسم</option>${opts(DEPTS)}</select>
-  <label>المستلم</label><input id="person" autocomplete="off">` : ''}
-  <label>${type === 'waste' || type === 'retOut' ? 'السبب' : 'ملاحظة'}</label><input id="note">
-  <div id="lines" style="margin-top:12px">${row(preset)}</div>
-  <button type="button" class="alt wide" id="more">➕ صنف كمان</button><button type="button" class="wide" id="ok">حفظ ${TYPES[type]}</button>`, () => {
-    const wire = el => {
-      const pick = () => {
-        const i = S.items.find(x => x.name === $('.it', el).value.trim()), r = i && stock(i.id);
-        $('.info', el).textContent = i ? `الرصيد: ${r.qty} ${i.unit}` : '';
-        $('.per', el).value = i?.per || '';
-        const sel = $('select.exp', el);
-        if (sel) sel.innerHTML = '<option value="">الأقرب انتهاءً</option>' + (r?.batches || []).filter(b => b.exp).map(b => `<option value="${esc(b.exp)}">${esc(b.exp)} (${b.qty})</option>`).join('');
-      };
-      suggest($('.it', el), () => S.items.map(i => i.name)); $('.it', el).oninput = pick; pick();
-      $('.mode', el).onchange = e => $('.perbox', el).hidden = e.target.value !== 'c';
-      $('.rm', el).onclick = () => $$('.line').length > 1 && el.remove();
-    };
-    if ($('#person')) suggest($('#person'), () => S.people);
-    wire($('.line'));
-    $('#more').onclick = () => { $('#lines').insertAdjacentHTML('beforeend', row()); wire($('#lines').lastElementChild); };
-    $('#ok').onclick = async () => {
-      $('#ok').disabled = true;
-      const lines = $$('.line').map(el => ({item: S.items.find(x => x.name === $('.it', el).value.trim()), qty: $('.q', el).value, mode: $('.mode', el).value, per: $('.per', el).value, exp: $('.exp', el)?.value}));
-      if (await addMoves(type, lines, {date: $('#date').value, dept: $('#dept')?.value, person: $('#person')?.value.trim(), note: $('#note').value.trim()})) location.hash = 'items';
-      else $('#ok').disabled = false;
-    };
-  }];
-};
 views.move = id => {
   const m = S.moves.find(x => x.id === id); if (!m) return views.moves();
   const i = item(m.itemId), dept = m.type === 'out' || m.type === 'retIn';
@@ -378,7 +336,7 @@ views.move = id => {
 };
 views.moves = () => ['سجل الحركات', sortMoves(S.moves).sort((a, b) => b.date.localeCompare(a.date) || b.seq - a.seq).slice(0, 200).map(moveCard).join('') || '<p class="muted">مفيش حركات</p>'];
 views.log = () => ['سجل التعديلات', [...S.log].reverse().map(l => `<div class="card">${esc(l.text)}<div class="muted">${esc(l.at)}</div></div>`).join('') || '<p class="muted">مفيش تعديلات</p>'];
-views.more = () => ['المزيد', [['settings', '⚙️ مدد التنبيهات'], ['count', '🧮 الجرد الفعلي'], ['export', '📊 تصدير إكسل'], ['depts', '🏷️ استهلاك الأقسام'], ['order', '📝 قائمة الطلبيات'], ['moves', '🧾 سجل الحركات'], ['log', '🕘 سجل التعديلات'], ['backup', '💾 النسخة الاحتياطية']].map(([h, t]) => `<a class="btn alt wide" href="#${h}">${t}</a>`).join('')];
+views.more = () => ['المزيد', [['settings', '⚙️ مدد التنبيهات'], ['vouchers', '🧾 الأذونات'], ['count', '🧮 الجرد الفعلي'], ['export', '📊 تصدير إكسل'], ['depts', '🏷️ استهلاك الأقسام'], ['order', '📝 قائمة الطلبيات'], ['moves', '📋 سجل الحركات'], ['log', '🕘 سجل التعديلات'], ['backup', '💾 النسخة الاحتياطية']].map(([h, t]) => `<a class="btn alt wide" href="#${h}">${t}</a>`).join('')];
 views.settings = () => ['مدد التنبيهات', `<label>تنبيه الانتهاء قبل (يوم)</label><input id="soon" inputmode="numeric" value="${S.soon || 90}">
   <label>الصنف راكد بعد (يوم)</label><input id="idle" inputmode="numeric" value="${S.idle || 30}"><button class="wide" id="ok">حفظ</button>`,
   () => $('#ok').onclick = async () => {
@@ -420,12 +378,46 @@ function deptRows(from, to) {
   }
   return Object.values(map).sort((a, b) => a.dept.localeCompare(b.dept, 'ar') || a.i.name.localeCompare(b.i.name, 'ar'));
 }
-views.depts = () => ['استهلاك الأقسام', range() + '<div id="out"></div>', () => {
+const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const ymLabel = ym => `${MONTHS[+ym.slice(5) - 1]} ${ym.slice(0, 4)}`;
+const monthEnd = ym => addDays(addMonths(ym + '-01', 1), -1);
+const prevYm = ym => addMonths(ym + '-01', -1).slice(0, 7);
+const nextYm = ym => addMonths(ym + '-01', 1).slice(0, 7);
+// استهلاك كل قسم لكل صنف في شهر (صرف ناقص مرتجع) مع الشهر اللي قبله
+function deptCompare(ym) {
+  const net = m => { const o = {}; for (const r of deptRows(m + '-01', monthEnd(m))) (o[r.dept] ??= new Map()).set(r.i.id, {i: r.i, q: round(r.out - r.ret)}); return o; };
+  const cur = net(ym), prev = net(prevYm(ym)), res = {};
+  for (const d of DEPTS) {
+    const c = cur[d] || new Map(), p = prev[d] || new Map(), ids = new Set([...c.keys(), ...p.keys()]);
+    res[d] = [...ids].map(id => ({i: (c.get(id) || p.get(id)).i, cur: c.get(id)?.q || 0, prev: p.get(id)?.q || 0}))
+      .filter(x => x.cur || x.prev).sort((a, b) => b.cur - a.cur || b.prev - a.prev || a.i.name.localeCompare(b.i.name, 'ar'));
+  }
+  return res;
+}
+const pctChange = (cur, prev) => prev > 0 ? Math.round((cur - prev) / prev * 100) : null;
+const issues = (d, ym) => S.moves.filter(m => m.type === 'out' && m.dept === d && m.date >= ym + '-01' && m.date <= monthEnd(ym)).length;
+let deptYm = '', deptAll = {};
+views.depts = () => ['استهلاك الأقسام', '<div id="out"></div>', () => {
+  deptYm ||= today().slice(0, 7);
   const draw = () => {
-    const r = deptRows($('#from').value, $('#to').value);
-    $('#out').innerHTML = DEPTS.map(d => `<h2>${d}</h2>` + (r.filter(x => x.dept === d).map(x => `<div class="card"><b>${esc(x.i.name)}</b>: ${round(x.out - x.ret)} ${esc(x.i.unit)} <span class="muted">(صرف ${x.out}، مرتجع ${x.ret})</span></div>`).join('') || '<p class="muted">مفيش صرف</p>')).join('');
+    const cmp = deptCompare(deptYm), isNow = deptYm >= today().slice(0, 7);
+    $('#out').innerHTML = `<div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <button class="alt" data-m="-1" aria-label="الشهر اللي قبله">›</button><b>${ymLabel(deptYm)}</b>
+      <button class="alt" data-m="1" aria-label="الشهر اللي بعده" ${isNow ? 'style="visibility:hidden"' : ''}>‹</button></div>
+      <p class="muted">المقارنة مع ${ymLabel(prevYm(deptYm))}. الكميات صافي الصرف بعد المرتجع.</p>` +
+      DEPTS.map(d => {
+        const all = cmp[d].filter(x => x.cur > 0), shown = deptAll[d] ? all : all.slice(0, 10), n = issues(d, deptYm), np = issues(d, prevYm(deptYm));
+        return `<h2>${d} <span class="muted">· ${n} مرة صرف (الشهر اللي قبله ${np})</span></h2>` + (shown.map(x => {
+          const p = pctChange(x.cur, x.prev);
+          return `<div class="card row"><div class="grow"><b>${esc(x.i.name)}</b><div class="muted">الشهر اللي قبله: ${x.prev} ${esc(x.i.unit)}</div></div>
+          <div style="text-align:left"><b>${x.cur} ${esc(x.i.unit)}</b><div class="muted">${p === null ? 'جديد' : p === 0 ? 'زي ما هو' : p > 0 ? `⬆️ ${p}%` : `⬇️ ${-p}%`}</div></div></div>`;
+        }).join('') || '<p class="muted">مفيش صرف الشهر ده</p>') +
+          (all.length > 10 ? `<button class="alt small wide" data-all="${d}">${deptAll[d] ? 'عرض أول 10 بس' : `عرض كل الأصناف (${all.length})`}</button>` : '');
+      }).join('');
+    $$('[data-m]').forEach(b => b.onclick = () => { deptYm = addMonths(deptYm + '-01', +b.dataset.m).slice(0, 7); draw(); });
+    $$('[data-all]').forEach(b => b.onclick = () => { deptAll[b.dataset.all] = !deptAll[b.dataset.all]; draw(); });
   };
-  $('#from').onchange = $('#to').onchange = draw; draw();
+  draw();
 }];
 function buildBook(from, to) {
   const wb = XLSX.utils.book_new(), items = [...S.items].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
@@ -443,10 +435,15 @@ function buildBook(from, to) {
     const p = period(movesOf(i.id), from, to);
     return [i.name, i.unit, p.first, p.in, p.out, p.retIn, p.retOut, p.waste, p.adj, p.last];
   }));
-  sheet('الحركات', ['التاريخ', 'النوع', 'المنتج', 'الكمية', 'الوحدة', 'القسم', 'الشخص', 'تاريخ الانتهاء', 'ملاحظة'],
+  sheet('الحركات', ['التاريخ', 'رقم الإذن', 'النوع', 'المنتج', 'الكمية', 'الوحدة', 'القسم', 'الشخص', 'تاريخ الانتهاء', 'ملاحظة'],
     sortMoves(S.moves).filter(m => m.date >= from && m.date <= to).sort((a, b) => a.date.localeCompare(b.date) || a.seq - b.seq)
-      .map(m => [m.date, TYPES[m.type], item(m.itemId).name, m.qty, item(m.itemId).unit, m.dept || '', m.person || '', m.exp || '', m.note || '']));
+      .map(m => [m.date, vNo(m.vid) || '', TYPES[m.type], item(m.itemId).name, m.qty, item(m.itemId).unit, m.dept || '', m.person || '', m.exp || '', m.note || '']));
   sheet('استهلاك الأقسام', ['القسم', 'المنتج', 'الوحدة', 'صرف', 'مرتجع', 'الصافي'], deptRows(from, to).map(x => [x.dept, x.i.name, x.i.unit, x.out, x.ret, round(x.out - x.ret)]));
+  {
+    const ym = to.slice(0, 7), cmp = deptCompare(ym);
+    sheet(`مقارنة ${ymLabel(ym)}`, ['القسم', 'المنتج', 'الوحدة', 'الشهر ده', 'الشهر اللي قبله', 'الفرق', 'نسبة التغيير %'],
+      DEPTS.flatMap(d => cmp[d].map(x => [d, x.i.name, x.i.unit, x.cur, x.prev, round(x.cur - x.prev), pctChange(x.cur, x.prev) ?? ''])));
+  }
   sheet('الجرد الفعلي', ['التاريخ', 'المنتج', 'رصيد البرنامج', 'الفعلي', 'الفرق'], S.counts.filter(c => c.date >= from && c.date <= to).map(c => [c.date, item(c.itemId).name, c.system, c.actual, c.diff]));
   sheet('الصلاحية', ['المنتج', 'الكمية', 'الوحدة', 'الصلاحية', 'الحالة'], items.flatMap(i => stock(i.id).batches.filter(b => b.exp && b.exp <= soonDate(i)).map(b => [i.name, b.qty, i.unit, b.exp, b.exp < today() ? 'منتهي' : 'قرب'])));
   sheet('النواقص', ['المنتج', 'المتبقي', 'الوحدة', 'الحد الأدنى'], items.filter(i => status(i).low).map(i => [i.name, stock(i.id).qty, i.unit, i.min ?? '']));
@@ -463,14 +460,31 @@ views.export = () => ['تصدير إكسل', `${range()}<button class="wide" id=
 }];
 function validBackup(d) {
   const str = v => typeof v === 'string', ids = new Set(d?.state?.items?.map(i => i.id));
-  return d?.app === 'makhzan' && Number.isFinite(d.state?.seq) && ['idle', 'soon'].every(k => d.state[k] === undefined || Number.isFinite(d.state[k])) && d.state.items?.every(i => ['idle', 'soon'].every(k => i[k] == null || Number.isFinite(i[k]))) && ['items', 'moves', 'people', 'counts', 'log'].every(k => Array.isArray(d.state[k]))
+  return d?.app === 'makhzan' && Number.isFinite(d.state?.seq) && ['idle', 'soon'].every(k => d.state[k] === undefined || Number.isFinite(d.state[k])) && d.state.items?.every(i => ['idle', 'soon'].every(k => i[k] == null || Number.isFinite(i[k]))) && ['items', 'moves', 'people', 'counts', 'log'].every(k => Array.isArray(d.state[k])) && (d.state.vouchers === undefined || (Array.isArray(d.state.vouchers) && d.state.vouchers.every(v => str(v.id) && str(v.type))))
     && d.state.items.every(i => str(i.id) && str(i.name) && str(i.unit) && (i.per === null || Number.isFinite(i.per)) && (i.min === null || Number.isFinite(i.min)))
     && d.state.moves.every(m => ids.has(m.itemId) && TYPES[m.type] && Number.isFinite(m.qty) && str(m.date) && Number.isFinite(m.seq))
     && d.state.counts.every(c => ids.has(c.itemId) && [c.system, c.actual, c.diff].every(Number.isFinite));
 }
+const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const LN = () => window.Capacitor?.Plugins?.LocalNotifications;
+// تذكير أسبوعي بالنسخة الاحتياطية (إشعار على الموبايل)
+async function scheduleReminder() {
+  const ln = LN(); if (!ln) return false;
+  await ln.cancel({notifications: [{id: 1}]}).catch(() => {});
+  if (!S.remind?.on) return true;
+  const p = await ln.requestPermissions();
+  if (p.display !== 'granted') return false;
+  await ln.schedule({notifications: [{id: 1, title: 'مخزني', body: 'وقت النسخة الاحتياطية الأسبوعية', schedule: {on: {weekday: S.remind.day + 1, hour: S.remind.hour}, allowWhileIdle: true}}]});
+  return true;
+}
 views.backup = () => ['النسخة الاحتياطية', `<p class="muted">آخر نسخة: ${S.backup ? esc(S.backup.slice(0, 10)) : 'مفيش'}</p>
   <button class="wide" id="down">⬇️ تنزيل نسخة احتياطية</button>
   <h2>استرجاع نسخة</h2><input type="file" id="up" accept=".json,application/json">
+  <h2>تذكير أسبوعي</h2>
+  ${native ? `<div class="row"><select id="rday" class="grow" aria-label="اليوم">${DAYS.map((d, n) => `<option value="${n}" ${n === (S.remind?.day ?? 5) ? 'selected' : ''}>${d}</option>`).join('')}</select>
+  <select id="rhour" class="grow" aria-label="الساعة">${[...Array(24).keys()].map(h => `<option value="${h}" ${h === (S.remind?.hour ?? 10) ? 'selected' : ''}>${h % 12 || 12} ${h < 12 ? 'ص' : 'م'}</option>`).join('')}</select></div>
+  <button class="wide" id="rset">${S.remind?.on ? 'تعديل التذكير' : 'تفعيل التذكير'}</button>${S.remind?.on ? '<button class="alt wide" id="roff">إيقاف التذكير</button>' : ''}`
+  : '<p class="muted">التذكير بيشتغل في تطبيق الأندرويد بس.</p>'}
   <p class="muted empty">إصدار ${VERSION} · ${native ? 'تطبيق' : 'متصفح'}</p>`, () => {
   $('#down').onclick = async () => {
     const previous = S.backup, name = `makhzan_backup_${today()}.json`;
@@ -484,6 +498,14 @@ views.backup = () => ['النسخة الاحتياطية', `<p class="muted">آ�
     }
     await save(); render();
   };
+  const remind = async on => {
+    S.remind = {on, day: +$('#rday').value, hour: +$('#rhour').value};
+    const ok = await scheduleReminder().catch(() => false);
+    if (on && !ok) { S.remind.on = false; await save(); return toast('اسمح للتطبيق بالإشعارات من إعدادات الموبايل', true); }
+    await save(); toast(on ? `هنفكرك كل ${DAYS[S.remind.day]} ✅` : 'اتوقف التذكير'); render(true);
+  };
+  if ($('#rset')) $('#rset').onclick = () => remind(true);
+  if ($('#roff')) $('#roff').onclick = () => remind(false);
   $('#up').onchange = async e => {
     try {
       const d = JSON.parse(await e.target.files[0].text());
@@ -491,13 +513,14 @@ views.backup = () => ['النسخة الاحتياطية', `<p class="muted">آ�
       if (!confirm('البيانات الحالية هتتمسح وتتحط النسخة دي مكانها. متأكد؟')) return;
       const images = Object.fromEntries(Object.keys(IMG).map(k => [k, null]));
       for (const [k, v] of Object.entries(d.images || {})) if (String(v).startsWith('data:image/')) images[k] = v;
-      S = d.state; await save(images); toast('اترجعت النسخة ✅'); location.hash = 'home';
+      S = d.state; S.vouchers ||= []; await save(images); toast('اترجعت النسخة ✅'); location.hash = 'home';
     } catch { toast('الملف ده مش نسخة احتياطية سليمة', true); }
   };
 }];
 function render(keep) {
   keep = keep === true;
   const y = scrollY;
+  document.body.classList.remove('flow', 'kb'); memo.clear();
   const [name, ...args] = (location.hash.slice(1) || 'home').split('/');
   const [title, html, after] = (views[name] || views.home)(...args);
   $('#title').textContent = title; const v = $('#view'); v.innerHTML = html; after?.(); scrollTo(0, keep ? y : 0);
@@ -508,7 +531,7 @@ function render(keep) {
   setTheme(pref('theme'));
   try {
     db = await openDB();
-    S = await req(db.transaction('kv').objectStore('kv').get('state')) || S;
+    S = {...S, ...(await req(db.transaction('kv').objectStore('kv').get('state')))}; S.vouchers ||= [];
     const store = db.transaction('img').objectStore('img');
     const [keys, vals] = await Promise.all([req(store.getAllKeys()), req(store.getAll())]);
     keys.forEach((k, n) => IMG[k] = vals[n]);
@@ -516,9 +539,14 @@ function render(keep) {
   navigator.storage?.persist?.();
   addEventListener('hashchange', () => { $('#sheet').close(); render(); }); render();
   if (!native && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+  if (native && LN()) {
+    if (S.remind?.on) scheduleReminder().catch(() => {});
+    LN().addListener('localNotificationActionPerformed', () => { location.hash = 'backup'; });
+  }
   // زرار الرجوع في الأندرويد
   if (native) window.Capacitor.Plugins.App.addListener('backButton', () => {
     if ($('#sheet').open) $('#sheet').close();
+    else if (window.flowBack?.()) return;
     else if (!['', '#home'].includes(location.hash)) history.back();
     else window.Capacitor.Plugins.App.exitApp();
   });
