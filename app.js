@@ -543,10 +543,16 @@ function render(keep) {
     if (S.remind?.on) scheduleReminder().catch(() => {});
     LN().addListener('localNotificationActionPerformed', () => { location.hash = 'backup'; });
   }
+  // التنقل بين التابات (الرئيسية/الأصناف/صرف/استلام/المزيد) من غير ما يتراكم في سجل الرجوع
+  document.addEventListener('click', e => {
+    const n = e.target.closest('nav a'); if (!n) return;
+    e.preventDefault(); if (location.hash !== n.hash) location.replace(n.hash);
+  });
   // زرار الرجوع في الأندرويد
   if (native) window.Capacitor.Plugins.App.addListener('backButton', () => {
     if ($('#sheet').open) $('#sheet').close();
     else if (window.flowBack?.()) return;
+    else if (/^#(items|more|op\/[A-Za-z]+)$/.test(location.hash)) location.replace('#home');
     else if (!['', '#home'].includes(location.hash)) history.back();
     else window.Capacitor.Plugins.App.exitApp();
   });
@@ -562,7 +568,7 @@ const drafts = {};
 let curD = null;
 const latin = s => String(s ?? '').replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).trim();
 const normA = s => String(s).toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
-const newDraft = type => ({type, step: 1, lines: [], dept: '', person: '', newp: false, note: '', date: today(), no: null,
+const newDraft = type => ({type, step: 1, lines: [], dept: '', person: '', note: '', date: today(), no: null,
   cur: null, qty: '', per: '', field: 'qty', um: 'u', exp: '', chip: null, q: ''});
 const draft = type => drafts[type] ??= newDraft(type);
 
@@ -573,12 +579,23 @@ function suggestNo(type) {
   return m ? m[1] + String(Number(m[2]) + 1).padStart(m[2].length, '0') + m[3] : '';
 }
 const noOf = D => D.no ?? suggestNo(D.type);
-function recentPeople(D) {
-  const out = [];
-  if (D.person && !D.newp) out.push(D.person);
-  for (let k = S.moves.length - 1; k >= 0 && out.length < 8; k--) { const p = S.moves[k].person; if (p && !out.includes(p)) out.push(p); }
-  for (const p of S.people) if (out.length < 8 && !out.includes(p)) out.push(p);
+// المستلمين: أكتر ٣ أسماء استلموا من نفس القسم (ترتيبهم ثابت)، وباقي الأسماء في القايمة المنسدلة
+function peopleStats(D) {
+  const c = new Map();
+  S.moves.forEach((m, k) => { if (!m.person) return; const e = c.get(m.person) || {n: 0, dn: 0, last: 0}; e.n++; if (m.dept === D.dept) e.dn++; e.last = k; c.set(m.person, e); });
+  return [...c].map(([p, e]) => ({p, ...e}));
+}
+const topPeople = D => peopleStats(D).sort((a, b) => b.dn - a.dn || b.n - a.n || b.last - a.last).slice(0, 3).map(x => x.p);
+function allPeople(D) {
+  const out = peopleStats(D).sort((a, b) => (b.dn > 0) - (a.dn > 0) || b.last - a.last).map(x => x.p);
+  for (const p of S.people) if (!out.includes(p)) out.push(p);
   return out;
+}
+function showSug(D) {
+  const box = $('#sugg'); if (!box) return;
+  const q = normA(D.person.trim()), list = allPeople(D).filter(p => !q || normA(p).includes(q)).slice(0, 6);
+  box.innerHTML = list.map(p => `<button type="button" data-act="pickp" data-v="${esc(p)}">${esc(p)}</button>`).join('');
+  box.hidden = !list.length || (list.length === 1 && list[0] === D.person.trim());
 }
 
 // ---------- حسابات الكمية والرصيد ----------
@@ -619,9 +636,9 @@ function step1(D) {
   <div class="row"><div class="grow"><label for="fno">رقم الإذن الورقي</label><input id="fno" inputmode="numeric" autocomplete="off" value="${esc(noOf(D))}"></div>
   <div class="grow"><label for="fdate">${t === 'in' ? 'تاريخ الاستلام' : 'التاريخ'}</label><input type="date" id="fdate" value="${esc(D.date)}" max="${today()}"></div></div>
   ${dept ? `<label>القسم</label><div class="pills">${DEPTS.map(d => pill(d, D.dept === d, `data-act="dept" data-v="${d}"`)).join('')}</div>
-  <label>المستلم</label><div class="pills">${recentPeople(D).map(p => pill(esc(p), D.person === p && !D.newp, `data-act="person" data-v="${esc(p)}"`)).join('')}
-  ${pill('+ اسم جديد', D.newp, 'data-act="newp"')}</div>
-  ${D.newp ? `<input id="fperson" placeholder="اسم المستلم" autocomplete="off" value="${esc(D.person)}" style="margin-top:6px">` : ''}` : ''}
+  <label for="fperson">المستلم</label>
+  <div class="combo"><input id="fperson" autocomplete="off" placeholder="اكتب الاسم أو اختار من القايمة" value="${esc(D.person)}"><div id="sugg" class="sug" hidden></div></div>
+  <div class="pills" style="margin-top:8px">${topPeople(D).map(p => pill(esc(p), D.person.trim() === p, `data-act="person" data-v="${esc(p)}"`)).join('')}</div>` : ''}
   <label for="fnote">${t === 'waste' || t === 'retOut' ? 'السبب' : 'ملاحظة'} (اختياري)</label><input id="fnote" autocomplete="off" value="${esc(D.note)}">
   <div class="head"><h2>الأصناف (${D.lines.length})</h2>${D.lines.length ? '<button type="button" class="alt small" data-act="clear">مسح المسودة</button>' : ''}</div>
   ${D.lines.map((l, n) => `<div class="card row"><div class="grow"><b>${esc(l.item.name)}</b><div class="muted">${lineText(D, l)}</div></div>
@@ -720,10 +737,9 @@ function wire(D) {
   el.onclick = e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     const a = b.dataset.act, v = b.dataset.v;
-    if (a === 'type') location.hash = 'op/' + v;
+    if (a === 'type') location.replace('#op/' + v);
     else if (a === 'dept') { D.dept = v; paint(D); }
-    else if (a === 'person') { D.person = v; D.newp = false; paint(D); }
-    else if (a === 'newp') { D.newp = true; D.person = ''; paint(D); $('#fperson').focus(); }
+    else if (a === 'person' || a === 'pickp') { D.person = v; paint(D); }
     else if (a === 'add') { D.step = 2; D.q = ''; paint(D); }
     else if (a === 'rm') { D.lines.splice(+v, 1); paint(D); }
     else if (a === 'clear') { if (confirm('تمسح الأصناف اللي اتضافت؟')) { D.lines = []; paint(D); } }
@@ -744,7 +760,7 @@ function wire(D) {
   el.oninput = e => {
     const id = e.target.id;
     if (id === 'fno') D.no = latin(e.target.value);
-    else if (id === 'fperson') D.person = e.target.value;
+    else if (id === 'fperson') { D.person = e.target.value; showSug(D); $$('[data-act=person]', el).forEach(p => p.classList.toggle('on', p.dataset.v === D.person.trim())); }
     else if (id === 'fnote') D.note = e.target.value;
     else if (id === 'fq') { D.q = e.target.value; $('#plist').innerHTML = pickRows(D); }
   };
@@ -753,6 +769,7 @@ function wire(D) {
     if (id === 'fdate') D.date = e.target.value;
     else if (id === 'fexp' || id === 'fbatch') { D.exp = e.target.value; upd3(D); }
   };
+  el.onfocusin = e => { if (e.target.id === 'fperson') showSug(D); };
   el.onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); e.target.blur(); } };
 }
 // الكيبورد مفتوح: نخفي الزرار الثابت عشان يسيب مساحة للقايمة. وأي لمسة برا الخانة بتقفله.
@@ -762,7 +779,7 @@ let maxH = innerHeight;
 const kbCheck = () => { maxH = Math.max(maxH, innerHeight); document.body.classList.toggle('kb', innerHeight < maxH - 150 && !!document.activeElement?.matches?.('input,textarea')); };
 addEventListener('resize', kbCheck);
 addEventListener('focusout', () => setTimeout(kbCheck, 150));
-addEventListener('pointerdown', e => { const a = document.activeElement; if (a?.matches?.('input,textarea') && !e.target.closest('input,textarea')) a.blur(); });
+addEventListener('pointerdown', e => { const a = document.activeElement; if (a?.matches?.('input,textarea') && !e.target.closest('input,textarea')) a.blur(); if (!e.target.closest('.combo')) $('#sugg')?.setAttribute('hidden', ''); });
 window.flowBack = () => {
   if (!curD || !location.hash.startsWith('#op') || curD.step === 1) return false;
   curD.step--; paint(curD); return true;
