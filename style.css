@@ -1,7 +1,7 @@
-:root{color-scheme:dark;--bg:#10151f;--card:#1b2230;--line:#303a4e;--fg:#eef1f7;--mut:#b8c0d0;--acc:#7fe0bd;--onacc:#0c1a15;--soft:#273144;
---red:#ff8b8b;--yellow:#ffd35c;--orange:#ffa35c;--blue:#a9b1ff}
-:root[data-theme=light]{color-scheme:light;--bg:#eef4f1;--card:#fff;--line:#d5dfdb;--fg:#14201c;--mut:#4d5b56;--acc:#0f6b55;--onacc:#fff;--soft:#e2f1eb;
---red:#a41616;--yellow:#715300;--orange:#8a3b00;--blue:#2f358f}
+:root{color-scheme:dark;--bg:#0f1719;--card:#172224;--field:#101a1c;--line:#2c3a3d;--fg:#e6e3da;--mut:#a3b0ab;--faint:#636864;--acc:#82c7cc;--onacc:#0e2427;--soft:#213236;--hdr:#19383d;--onhdr:#f0ece2;
+--red:#ee9c96;--yellow:#e0c67e;--orange:#e8ac7c;--blue:#a3b6ea}
+:root[data-theme=light]{color-scheme:light;--bg:#edf3f2;--card:#ffffff;--field:#f3f8f7;--line:#d2dedc;--fg:#162a2d;--mut:#536d70;--faint:#8da0a2;--acc:#1f6a72;--onacc:#ffffff;--soft:#e0ecea;--hdr:#19383d;--onhdr:#f0ece2;
+--red:#a52e2e;--yellow:#7a5a05;--orange:#93430c;--blue:#3a449e}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 body{font-family:system-ui,"Noto Sans Arabic",sans-serif;background:var(--bg);color:var(--fg);padding:58px 0 90px;font-size:15px;transition:background .3s,color .3s}
@@ -78,3 +78,48 @@ body.flow{padding-bottom:84px}body.flow nav{display:none}body.kb .fbar{display:n
 .pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;direction:ltr}
 .pad button{height:50px;font-size:22px;padding:0;background:var(--soft);color:var(--fg)}
 .derr{color:var(--red);min-height:20px;font-size:13px;text-align:center;margin:4px 0}
+
+/* ===== المظهر: أخضر هادي بألوان تقفيل اليوم ===== */
+body{padding:84px 0 96px}
+header{background:var(--hdr);color:var(--onhdr);padding:14px 20px 18px;border-radius:0 0 30px 30px;z-index:7}
+h1{font-size:24px;font-weight:700}
+#theme{background:transparent;color:var(--onhdr);border:1.5px solid color-mix(in srgb,var(--onhdr) 70%,transparent);width:42px;height:42px}
+main{padding:8px 14px}
+h2{font-size:15px;font-weight:700;margin:18px 4px 10px}
+.card,.stat,.item{border-radius:24px;border:1px solid color-mix(in srgb,var(--line) 65%,transparent)}
+.card{padding:16px;margin-bottom:10px}
+.item{border-radius:22px;padding:9px 12px}
+.compact .item{border-radius:14px;padding:4px 10px}.grid .item{border-radius:22px}
+.thumb{border-radius:14px}
+input,select,textarea{height:54px;border-radius:18px;background:var(--field);border:1.5px solid var(--line);padding:0 16px;font-size:16px}
+input::placeholder,textarea::placeholder{color:var(--faint)}
+input[inputmode=decimal],input[inputmode=numeric]{text-align:center}
+input[type=search]{text-align:start}
+input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 22%,transparent)}
+button,.btn{border-radius:18px;padding:14px 18px;font-weight:700}
+.small{padding:10px 14px;border-radius:16px}
+.btn.alt,button.alt{background:var(--soft);color:var(--fg)}
+.seg{border-radius:16px;background:var(--card)}.seg button{border-radius:13px}
+nav{background:var(--card);border-radius:28px;padding:7px;bottom:12px;border:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
+nav a{border-radius:22px}nav a span{font-weight:700}
+.stat{padding:12px 6px}.stat b{font-size:26px}
+.badge{border-radius:20px}
+.acts button{border-radius:16px}
+.pill{border-radius:20px;background:var(--soft);font-weight:700}
+.pick{border-radius:18px}
+.qd{border-radius:20px;background:var(--field)}.qd.on{border-color:var(--acc)}
+.pad button{border-radius:18px;background:var(--soft);height:52px}
+.fbar{background:var(--card);border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent);border-radius:26px 26px 0 0;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
+.fbar button{border-radius:20px;font-size:17px}
+dialog{background:var(--card);border-radius:30px 30px 0 0}
+.sugg{border-radius:18px}
+#toast{border-radius:18px}
+body.flow{padding-bottom:96px}
+/* الصور تظهر كاملة من غير قص في كل طرق العرض */
+.thumb{object-fit:contain;background:var(--soft);padding:2px;width:46px;height:46px}
+span.thumb{padding:0;font-size:18px}
+.compact .thumb{display:flex;width:34px;height:34px;border-radius:10px}
+.compact .badge{display:none}
+.grid .thumb{width:100%;height:118px;border-radius:16px;padding:4px}
+.grid span.thumb{font-size:30px}
+.photo{object-fit:contain;background:var(--soft);max-height:300px}

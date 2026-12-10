@@ -1,4 +1,4 @@
-const VERSION = 7;
+const VERSION = 8;
 const DEPTS = ['صالة', 'مطبخ', 'بار'];
 const UNITS = ['قطعة', 'كيلو', 'جركن', 'كرتونة', 'بكرة', 'لتر', 'علبة', 'كيس'];
 let db, S = {items: [], moves: [], people: [], counts: [], log: [], vouchers: [], seq: 1, backup: ''}, IMG = {};
@@ -123,7 +123,7 @@ document.addEventListener('click', e => {
 });
 function setTheme(t) {
   document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark';
-  $('meta[name=theme-color]').content = t === 'light' ? '#eef4f1' : '#10151f';
+  $('meta[name=theme-color]').content = '#19383d';
 }
 
 // داخل تطبيق الأندرويد الملفات بتتحفظ وتتشارك بدل التنزيل
