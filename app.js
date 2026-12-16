@@ -572,13 +572,20 @@ const newDraft = type => ({type, step: 1, lines: [], dept: '', person: '', note:
   cur: null, qty: '', per: '', field: 'qty', um: 'u', exp: '', chip: null, q: ''});
 const draft = type => drafts[type] ??= newDraft(type);
 
-// رقم الإذن الورقي المقترح = آخر رقم من نفس النوع + 1 (بيتعدل لو الورقي مختلف)
-function suggestNo(type) {
-  const last = S.vouchers.filter(v => v.type === type && /\d/.test(v.no || '')).sort((a, b) => (b.at || 0) - (a.at || 0))[0];
+// قسم الإذن: بيتسجل مع الإذن الجديد، والقديم بيتعرف من حركاته
+const vDeptMap = () => { const m = {}; for (const x of S.moves) if (x.vid && !(x.vid in m)) m[x.vid] = x.dept || ''; return m; };
+const vDept = (v, map) => v.dept ?? (map || vDeptMap())[v.id] ?? '';
+// نفس دفتر الإذن = نفس النوع، ولو النوع بيتصرف لقسم (صرف/مرتجع من قسم) يبقى نفس القسم كمان
+const sameBook = (v, type, dept, map) => v.type === type && (!needDeptT(type) || vDept(v, map) === dept);
+// رقم الإذن الورقي المقترح = آخر رقم في نفس الدفتر + 1 (بيتعدل لو الورقي مختلف)
+function suggestNo(type, dept) {
+  if (needDeptT(type) && !dept) return '';
+  const map = vDeptMap();
+  const last = S.vouchers.filter(v => sameBook(v, type, dept, map) && /\d/.test(v.no || '')).sort((a, b) => (b.at || 0) - (a.at || 0))[0];
   const m = last?.no.match(/^(.*?)(\d+)(\D*)$/);
   return m ? m[1] + String(Number(m[2]) + 1).padStart(m[2].length, '0') + m[3] : '';
 }
-const noOf = D => D.no ?? suggestNo(D.type);
+const noOf = D => D.no ?? suggestNo(D.type, D.dept);
 // المستلمين: أكتر ٣ أسماء استلموا من نفس القسم (ترتيبهم ثابت)، وباقي الأسماء في القايمة المنسدلة
 function peopleStats(D) {
   const c = new Map();
@@ -633,7 +640,7 @@ function step1(D) {
   const t = D.type, dept = needDeptT(t);
   return `<div class="flowbox">
   <div class="pills">${FLOW.map(k => pill(TYPES[k], k === t, `data-act="type" data-v="${k}"`)).join('')}</div>
-  <div class="row"><div class="grow"><label for="fno">رقم الإذن الورقي</label><input id="fno" inputmode="numeric" autocomplete="off" value="${esc(noOf(D))}"></div>
+  <div class="row"><div class="grow"><label for="fno">رقم الإذن الورقي</label><input id="fno" inputmode="numeric" autocomplete="off" placeholder="${dept && !D.dept ? 'اختار القسم الأول' : ''}" value="${esc(noOf(D))}"></div>
   <div class="grow"><label for="fdate">${t === 'in' ? 'تاريخ الاستلام' : 'التاريخ'}</label><input type="date" id="fdate" value="${esc(D.date)}" max="${today()}"></div></div>
   ${dept ? `<label>القسم</label><div class="pills">${DEPTS.map(d => pill(d, D.dept === d, `data-act="dept" data-v="${d}"`)).join('')}</div>
   <label for="fperson">المستلم</label>
@@ -723,10 +730,11 @@ function addLine(D) {
 async function saveVoucher(D) {
   const type = D.type, no = latin(noOf(D));
   if (!D.lines.length) return toast('ضيف صنف الأول', true);
-  if (no && S.vouchers.some(v => v.type === type && v.no === no) && !confirm(`رقم ${no} متسجل قبل كده في ${TYPES[type]}. تكمل؟`)) return;
+  const map = vDeptMap();
+  if (no && S.vouchers.some(v => sameBook(v, type, D.dept, map) && v.no === no) && !confirm(`رقم ${no} متسجل قبل كده في دفتر ${TYPES[type]}${needDeptT(type) ? ' ' + D.dept : ''}. تكمل؟`)) return;
   const vid = uid();
   const ok = await addMoves(type, D.lines.map(l => ({item: l.item, qty: l.qty, mode: l.mode, per: l.per, exp: l.exp})),
-    {date: D.date, dept: D.dept, person: D.person.trim(), note: D.note.trim(), vid, voucher: {id: vid, type, no, date: D.date, at: Date.now()}});
+    {date: D.date, dept: D.dept, person: D.person.trim(), note: D.note.trim(), vid, voucher: {id: vid, type, no, date: D.date, at: Date.now(), dept: needDeptT(type) ? D.dept : ''}});
   if (!ok) return;
   delete drafts[type]; paint(draft(type));
   toast(`اتسجل إذن ${TYPES[type]}${no ? ' رقم ' + no : ''} ✅`);
@@ -738,7 +746,7 @@ function wire(D) {
     const b = e.target.closest('[data-act]'); if (!b) return;
     const a = b.dataset.act, v = b.dataset.v;
     if (a === 'type') location.replace('#op/' + v);
-    else if (a === 'dept') { D.dept = v; paint(D); }
+    else if (a === 'dept') { D.dept = v; D.no = null; paint(D); }
     else if (a === 'person' || a === 'pickp') { D.person = v; paint(D); }
     else if (a === 'add') { D.step = 2; D.q = ''; paint(D); }
     else if (a === 'rm') { D.lines.splice(+v, 1); paint(D); }
@@ -796,20 +804,23 @@ views.op = (type = 'out', preset) => {
 };
 
 // ---------- الأذونات ----------
-let vFilter = '';
+let vFilter = '', vDeptF = '';
 views.vouchers = () => ['الأذونات', `<input id="vq" type="search" inputmode="search" placeholder="🔍 رقم الإذن" aria-label="بحث برقم الإذن" autocomplete="off">
-  <div class="pills" id="vt" style="margin:8px 0"></div><div id="vl"></div>`, () => {
+  <div class="pills" id="vt" style="margin:8px 0"></div><div class="pills" id="vd" style="margin:0 0 8px"></div><div id="vl"></div>`, () => {
   const draw = () => {
     const q = latin($('#vq').value), by = {};
     for (const m of S.moves) if (m.vid) (by[m.vid] ??= []).push(m);
-    let list = S.vouchers.filter(v => (!vFilter || v.type === vFilter) && (!q || (v.no || '').includes(q)))
+    const map = vDeptMap();
+    let list = S.vouchers.filter(v => (!vFilter || v.type === vFilter) && (!vDeptF || vDept(v, map) === vDeptF) && (!q || (v.no || '').includes(q)))
       .sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0));
     const total = list.length; if (!q) list = list.slice(0, 100);
     $('#vt').innerHTML = [['', 'الكل'], ...FLOW.map(k => [k, TYPES[k]])].map(([k, t]) => pill(t, k === vFilter, `data-t="${k}"`)).join('');
     $$('#vt [data-t]').forEach(b => b.onclick = () => { vFilter = b.dataset.t; draw(); });
+    $('#vd').innerHTML = [['', 'كل الأقسام'], ...DEPTS.map(d => [d, d])].map(([k, t]) => pill(t, k === vDeptF, `data-d="${k}"`)).join('');
+    $$('#vd [data-d]').forEach(b => b.onclick = () => { vDeptF = b.dataset.d; draw(); });
     $('#vl').innerHTML = list.map(v => {
       const ms = by[v.id] || [], m0 = ms[0] || {};
-      return `<a class="card" href="#voucher/${esc(v.id)}"><b>${TYPES[v.type]} · ${v.no ? 'رقم ' + esc(v.no) : 'بدون رقم'}</b>
+      return `<a class="card" href="#voucher/${esc(v.id)}"><b>${TYPES[v.type]}${vDept(v, map) ? ' ' + esc(vDept(v, map)) : ''} · ${v.no ? 'رقم ' + esc(v.no) : 'بدون رقم'}</b>
         <div class="muted">${esc(v.date)} ${esc([m0.dept, m0.person].filter(Boolean).join(' - '))}</div>
         <div class="muted">${ms.length} أصناف: ${esc(ms.slice(0, 3).map(m => item(m.itemId)?.name).join('، '))}${ms.length > 3 ? '…' : ''}</div></a>`;
     }).join('') + (total > list.length ? `<p class="muted empty">آخر 100 إذن. ابحث برقم الإذن للباقي.</p>` : '') || '<p class="muted empty">مفيش أذونات. الأذونات الجديدة بتظهر هنا.</p>';
@@ -819,14 +830,15 @@ views.vouchers = () => ['الأذونات', `<input id="vq" type="search" inputm
 views.voucher = id => {
   const v = S.vouchers.find(x => x.id === id); if (!v) return views.vouchers();
   const ms = sortMoves(S.moves.filter(m => m.vid === id)), m0 = ms[0] || {};
-  return [`إذن ${TYPES[v.type]}`, `<div class="card"><b>${TYPES[v.type]}</b>
+  return [`إذن ${TYPES[v.type]}`, `<div class="card"><b>${TYPES[v.type]}${m0.dept ? ' ' + esc(m0.dept) : ''}</b>
     <div class="muted">${esc(m0.date || v.date)} ${esc([m0.dept, m0.person].filter(Boolean).join(' - '))} ${esc(m0.note || '')}</div></div>
     <label for="vno">رقم الإذن الورقي</label><div class="row"><input id="vno" class="grow" inputmode="numeric" value="${esc(v.no)}"><button id="vsave">حفظ</button></div>
     <h2>الأصناف (${ms.length})</h2>${ms.map(moveCard).join('')}
     <button class="danger wide" id="vdel">إلغاء الإذن كله</button>`, () => {
     $('#vsave').onclick = async () => {
       const no = latin($('#vno').value);
-      if (no && S.vouchers.some(x => x.id !== id && x.type === v.type && x.no === no) && !confirm(`رقم ${no} متسجل قبل كده. تكمل؟`)) return;
+      const map = vDeptMap();
+      if (no && S.vouchers.some(x => x.id !== id && sameBook(x, v.type, vDept(v, map), map) && x.no === no) && !confirm(`رقم ${no} متسجل قبل كده في نفس الدفتر. تكمل؟`)) return;
       S.log.push({at: new Date().toLocaleString('ar-EG'), text: `تعديل رقم إذن ${TYPES[v.type]}: من ${v.no || 'بدون رقم'} إلى ${no || 'بدون رقم'}`});
       v.no = no; await save(); toast('اتحفظ'); render(true);
     };
